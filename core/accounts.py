@@ -20,7 +20,7 @@ class AccountsManager:
 
     def add(self, username, topic, language, interval,
             nickname="", bio="", avatar="", email="", password=""):
-        if len(self._accounts()) >= 30:
+        if len(self._accounts()) >= 100:
             return None
         acc = {
             "username": username,
@@ -34,7 +34,8 @@ class AccountsManager:
             "interval": interval or 3,
             "best_time": "авто",
             "banner": "",
-            "status": "прогрев 24ч",
+            "status": "ожидание",
+            "profile_applied": False,
             "session_started": datetime.datetime.now().isoformat(timespec="seconds"),
             "notes": "",
             "created": datetime.datetime.now().isoformat(timespec="seconds"),
@@ -64,6 +65,9 @@ class AccountsManager:
 
     def set_best_time(self, username, best_time):
         return self.update(username, best_time=best_time)
+
+    def set_profile_applied(self, username, applied=True):
+        return self.update(username, profile_applied=applied)
 
     def session_duration(self, username):
         acc = self.get(username)
