@@ -1,38 +1,91 @@
-"""Все селекторы TikTok в одном месте. Если TikTok поменяет вёрстку — правим только здесь."""
+# Универсальные селекторы TikTok — несколько вариантов на каждую цель.
 
-# Вход
-LOGIN_BUTTON = 'a[data-e2e="top-login-button"]'
-LOGIN_EMAIL = 'input[name="username"]'
-LOGIN_PASSWORD = 'input[type="password"]'
-LOGIN_SUBMIT = 'button[type="submit"]'
-CAPTCHA_IFRAME = 'iframe[src*="captcha"]'
+LOGIN_BUTTONS = [
+    'a[data-e2e="top-login-button"]',
+    'button:has-text("Log in")',
+    'button:has-text("Войти")',
+    'a:has-text("Log in")',
+]
 
-# Лента
-FOR_YOU = 'a[href="/foryou"]'
-VIDEO_ITEM = 'div[data-e2e="recommend-list-item-container"]'
-LIKE_BUTTON = 'button[data-e2e="like-icon"]'
-COMMENT_BUTTON = 'button[data-e2e="comment-icon"]'
-COMMENT_INPUT = 'div[data-e2e="comment-input"]'
-COMMENT_SUBMIT = 'button[data-e2e="comment-post"]'
-FOLLOW_BUTTON = 'button[data-e2e="follow-button"]'
-VIDEO_CONTAINER = 'div[data-e2e="feed-video"]'
+LOGIN_EMAIL_SEL = [
+    'input[name="username"]',
+    'input[type="text"][name="username"]',
+    'input[placeholder*="email"]',
+    'input[placeholder*="Username"]',
+    'input[type="email"]',
+]
 
-# Публикация
-UPLOAD_BUTTON = 'a[data-e2e="upload-button"]'
-UPLOAD_INPUT = 'input[type="file"]'
-CAPTION_EDITOR = 'div[contenteditable="true"]'
-POST_BUTTON = 'button[data-e2e="post-button"]'
+LOGIN_PASSWORD_SEL = [
+    'input[type="password"]',
+    'input[name="password"]',
+]
 
-# Поиск и метрики
-SEARCH_INPUT = 'input[data-e2e="search-user-input"]'
-SEARCH_RESULT_VIDEO = 'div[data-e2e="search-card-item"]'
-CARD_LIKE = 'div[data-e2e="like-count"]'
-CARD_COMMENT = 'div[data-e2e="comment-count"]'
-CARD_SHARE = 'div[data-e2e="share-count"]'
-CARD_AUTHOR = 'a[data-e2e="search-card-user-link"]'
-CARD_DESC = 'div[data-e2e="search-card-desc"]'
-CARD_LINK = 'a[data-e2e="search-card-item"]'
+LOGIN_SUBMIT_SEL = [
+    'button[type="submit"]',
+    'button:has-text("Log in")',
+    'button:has-text("Войти")',
+]
 
-# Профиль
-PROFILE_VIDEO = 'div[data-e2e="user-post-item"]'
-PROFILE_LIKE = 'div[data-e2e="video-play-count"]'
+CAPTCHA_SELECTORS = [
+    'iframe[src*="captcha"]',
+    'iframe[src*="challenges"]',
+    'iframe[src*="turnstile"]',
+    'div[class*="captcha"]',
+    'div[class*="challenge"]',
+]
+
+LIKE_SEL = [
+    'button[data-e2e="like-icon"]',
+    'button[aria-label*="Like"]',
+    'button[aria-label*="Нравится"]',
+    'span[data-e2e="like-icon"]',
+]
+
+COMMENT_BTN_SEL = [
+    'button[data-e2e="comment-icon"]',
+    'button[aria-label*="comment"]',
+]
+
+COMMENT_INPUT_SEL = [
+    'div[data-e2e="comment-input"]',
+    'div[contenteditable="true"]',
+]
+
+COMMENT_SUBMIT_SEL = [
+    'button[data-e2e="comment-post"]',
+    'button:has-text("Post")',
+    'button:has-text("Опубликовать")',
+]
+
+FOLLOW_SEL = [
+    'button[data-e2e="follow-button"]',
+    'button:has-text("Follow")',
+    'button:has-text("Подписаться")',
+]
+
+VIDEO_ITEM_SEL = [
+    'div[data-e2e="recommend-list-item-container"]',
+    'div[data-e2e="feed-video"]',
+]
+
+UPLOAD_INPUT_SEL = [
+    'input[type="file"]',
+    'input[accept*="video"]',
+]
+
+CAPTION_EDITOR_SEL = [
+    'div[contenteditable="true"]',
+    'div[data-e2e="caption"]',
+    'textarea[placeholder*="caption"]',
+]
+
+POST_BUTTON_SEL = [
+    'button[data-e2e="post-button"]',
+    'button:has-text("Post")',
+    'button:has-text("Опубликовать")',
+]
+
+PROFILE_VIDEO_SEL = [
+    'div[data-e2e="user-post-item"]',
+    'div[data-e2e="user-post-item-list"] > div',
+]
