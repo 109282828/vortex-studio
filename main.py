@@ -20,6 +20,7 @@ from core.chat import Chat
 from core.console import Console
 from core.screen import ScreenGrid
 from core.automation import TikTokAutomation
+from core.video import VideoBuilder
 
 try:
     from tray import TrayApp
@@ -34,7 +35,6 @@ class VortexApp:
         self.cfg = load_config()
         ensure_dirs()
 
-        # Модули
         self.console = Console()
         self.accounts = AccountsManager()
         self.scheduler = Scheduler(self.accounts, self.log)
@@ -43,15 +43,14 @@ class VortexApp:
         self.chat = Chat()
         self.screen = ScreenGrid(40)
         self.automation = TikTokAutomation(self.log, headless=False)
+        self.video_builder = VideoBuilder(self.log, DATA_DIR / "videos")
 
-        # Иконка
         if not ICON_FILE.exists():
             try:
                 generate_icon(ICON_FILE)
             except Exception:
                 pass
 
-        # Окно
         self.root.title(APP_NAME)
         self.root.geometry("1200x760")
         self.root.minsize(1000, 650)
@@ -65,16 +64,13 @@ class VortexApp:
         except Exception:
             pass
 
-        # Стили и вкладки
         self._setup_styles()
         self._build_header()
         self._build_tabs()
 
-        # VPN
         if self.cfg["settings"].get("auto_vpn"):
             self.root.after(1200, self._check_vpn)
 
-        # Трей
         self.tray = None
         if HAS_TRAY:
             try:
@@ -85,11 +81,8 @@ class VortexApp:
 
         self.root.protocol("WM_DELETE_WINDOW", self.hide_to_tray)
         self.root.after(200, self._start_background)
-
-        # Периодический тик планировщика
         self._tick_scheduler()
 
-    # ---------- ЛОГИ ----------
     def log(self, text):
         try:
             self.console.log(text)
@@ -104,7 +97,6 @@ class VortexApp:
         except Exception:
             pass
 
-    # ---------- СТИЛИ ----------
     def _setup_styles(self):
         style = ttk.Style()
         try:
@@ -134,7 +126,6 @@ class VortexApp:
                   background=[("selected", "#1a1a25")],
                   foreground=[("selected", "#ffffff")])
 
-    # ---------- ШАПКА ----------
     def _build_header(self):
         top = ttk.Frame(self.root)
         top.pack(fill="x", padx=20, pady=(16, 8))
@@ -147,7 +138,6 @@ class VortexApp:
         ttk.Button(right, text="Зайти как админ", style="Accent.TButton",
                    command=self._admin_login).pack(side="right", padx=4)
 
-    # ---------- ВКЛАДКИ ----------
     def _build_tabs(self):
         self.notebook = ttk.Notebook(self.root)
         self.notebook.pack(fill="both", expand=True, padx=20, pady=10)
@@ -281,7 +271,6 @@ class VortexApp:
         for c in range(8):
             grid.columnconfigure(c, weight=1)
 
-    # ---------- ДЕЙСТВИЯ ----------
     def _select_tab(self, name):
         try:
             self.notebook.select(self.tabs[name])
@@ -408,11 +397,24 @@ class VortexApp:
             info = self.generator.analyze_topic(topic, progress_cb=progress)
             plan = self.generator.build_video_plan(topic, info["best_duration"])
             self.root.after(0, lambda: self.gen_log.insert(
-                "end", f"[Готово] Длительность {plan['duration']}с\n"))
+                "end", f"[План] {plan['duration']}с, сцен: {len(plan['scenes'])}\n"))
             self.root.after(0, lambda: self.gen_log.see("end"))
+
             accs = self.accounts.list()
+            banner = None
             if accs:
-                self.log(f"[Публикация] {accs[0]['username']} — запуск (демо)")
+                banner = accs[0].get("banner") or None
+
+            video_path = self.video_builder.build(topic, plan, banner_path=banner)
+            if video_path:
+                self.root.after(0, lambda: self.gen_log.insert(
+                    "end", f"[Готово] Видео: {video_path}\n"))
+                self.root.after(0, lambda: self.gen_log.see("end"))
+                self.log(f"[Видео] Создано: {video_path}")
+            else:
+                self.root.after(0, lambda: self.gen_log.insert(
+                    "end", "[Ошибка] Видео не собрано\n"))
+                self.root.after(0, lambda: self.gen_log.see("end"))
 
         threading.Thread(target=run, daemon=True).start()
 
@@ -446,7 +448,6 @@ class VortexApp:
         except Exception:
             pass
 
-    # ---------- ОКНО / ТРЕЙ ----------
     def show_window(self):
         try:
             self.root.deiconify()
