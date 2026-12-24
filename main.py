@@ -152,7 +152,6 @@ class VortexApp:
         self._autosave_loop()
         self.root.after(300, self._screen_refresh_loop)
 
-    # ---------- ЛОГИ ----------
     def log(self, text):
         try:
             self.console.log(text)
@@ -180,7 +179,6 @@ class VortexApp:
         except Exception:
             pass
 
-    # ---------- СТИЛИ ----------
     def _setup_styles(self):
         style = ttk.Style()
         try:
@@ -213,7 +211,6 @@ class VortexApp:
         style.configure("TCombobox", fieldbackground=CARD, foreground=FG,
                         bordercolor=BORDER, padding=6)
 
-    # ---------- LAYOUT ----------
     def _build_layout(self):
         top = tk.Frame(self.root, bg=BG2, height=52)
         top.pack(fill="x", side="top")
@@ -311,7 +308,6 @@ class VortexApp:
         tk.Label(bar, textvariable=self.status_var, bg=BG2, fg=DIM,
                  font=("Segoe UI", 9)).pack(side="right", padx=12)
 
-    # ---------- СТРАНИЦЫ ----------
     def _page_frame(self, key):
         f = tk.Frame(self.content, bg=BG)
         self.pages[key] = f
@@ -327,7 +323,6 @@ class VortexApp:
             b.configure(bg=CARD if k == key else BG2, fg=FG if k == key else DIM)
         self.current_page = key
 
-    # ---------- АККАУНТЫ ----------
     def _build_accounts_page(self):
         f = self._page_frame("accounts")
         tk.Label(f, text="Аккаунты TikTok", bg=BG, fg="#ffffff",
@@ -370,7 +365,6 @@ class VortexApp:
         except Exception:
             pass
 
-    # ---------- ГЕНЕРАЦИЯ ----------
     def _build_generation_page(self):
         f = self._page_frame("generation")
         tk.Label(f, text="Генерация видео", bg=BG, fg="#ffffff",
@@ -395,7 +389,6 @@ class VortexApp:
                                font=("Consolas", 9), padx=12, pady=10)
         self.gen_log.pack(fill="both", expand=True, pady=(12, 0))
 
-    # ---------- ПУБЛИКАЦИЯ ----------
     def _build_publishing_page(self):
         f = self._page_frame("publishing")
         tk.Label(f, text="Публикация и расписание", bg=BG, fg="#ffffff",
@@ -420,7 +413,6 @@ class VortexApp:
         except Exception:
             pass
 
-    # ---------- АНАЛИТИКА ----------
     def _build_analytics_page(self):
         f = self._page_frame("analytics")
         tk.Label(f, text="Аналитика", bg=BG, fg="#ffffff",
@@ -453,7 +445,6 @@ class VortexApp:
         except Exception:
             pass
 
-    # ---------- ГРАФИК ----------
     def _build_trading_page(self):
         f = self._page_frame("trading")
         tk.Label(f, text="График — ИИ-трейдер", bg=BG, fg="#ffffff",
@@ -501,7 +492,6 @@ class VortexApp:
         except Exception:
             pass
 
-    # ---------- ЧАТ ----------
     def _build_chat_page(self):
         f = self._page_frame("chat")
         tk.Label(f, text="Чат с ИИ", bg=BG, fg="#ffffff",
@@ -548,12 +538,10 @@ class VortexApp:
 
         threading.Thread(target=worker, daemon=True).start()
 
-    # ---------- НАСТРОЙКИ ----------
     def _build_settings_page(self):
         f = self._page_frame("settings")
         tk.Label(f, text="Настройки", bg=BG, fg="#ffffff",
                  font=("Segoe UI", 18, "bold")).pack(anchor="w", pady=(0, 12))
-
         s = self.cfg["settings"]
         self.var_auto_vpn = tk.BooleanVar(value=s.get("auto_vpn", True))
         self.var_notify = tk.BooleanVar(value=s.get("notifications", True))
@@ -563,7 +551,6 @@ class VortexApp:
         tk.Checkbutton(f, text="Уведомления", variable=self.var_notify,
                        bg=BG, fg=FG, selectcolor=CARD, activebackground=BG,
                        activeforeground=FG, font=("Segoe UI", 10)).pack(anchor="w", pady=4)
-
         for line in [
             "Пауза: 23:00–03:00 · Тишина: 20 мин",
             "Лимит: 100 TikTok · 30 График",
@@ -571,7 +558,6 @@ class VortexApp:
             "Прогрев: 24 часа на аккаунт",
         ]:
             tk.Label(f, text=line, bg=BG, fg=DIM, font=("Segoe UI", 9)).pack(anchor="w", pady=2)
-
         ttk.Button(f, text="Сохранить", style="Accent.TButton",
                    command=self._save_settings).pack(anchor="w", pady=16)
 
@@ -581,7 +567,6 @@ class VortexApp:
         save_config(self.cfg)
         messagebox.showinfo(APP_NAME, "Настройки сохранены.")
 
-    # ---------- КОНСОЛЬ ----------
     def _build_console_page(self):
         f = self._page_frame("console")
         tk.Label(f, text="Консоль", bg=BG, fg="#ffffff",
@@ -592,7 +577,6 @@ class VortexApp:
                                    font=("Consolas", 9), padx=12, pady=10)
         self.console_log.pack(fill="both", expand=True)
 
-    # ---------- ЭКРАН ----------
     def _build_screen_page(self):
         f = self._page_frame("screen")
         tk.Label(f, text="Экран активности", bg=BG, fg="#ffffff",
@@ -608,7 +592,7 @@ class VortexApp:
             accs = self.accounts.list()
             for a in accs:
                 u = a.get("username")
-                if u and u not in self.automation._cdp:
+                if u and u not in self.automation._cdp and u in self.automation.pages:
                     threading.Thread(target=self.automation.start_screencast,
                                      args=(u,), daemon=True).start()
 
@@ -617,7 +601,8 @@ class VortexApp:
             if len(self.screen_windows) == len(accs) and self.screen_windows:
                 for i, a in enumerate(accs):
                     u = a.get("username")
-                    if not u: continue
+                    if not u:
+                        continue
                     frame_b64 = self.automation.get_frame(u)
                     lbl = self.screen_windows[i].get("img_label")
                     if frame_b64 and lbl is not None:
@@ -633,8 +618,10 @@ class VortexApp:
                 return
 
             for w in self.screen_windows:
-                try: w["frame"].destroy()
-                except Exception: pass
+                try:
+                    w["frame"].destroy()
+                except Exception:
+                    pass
             self.screen_windows = []
 
             for i in range(40):
@@ -740,7 +727,6 @@ class VortexApp:
         ttk.Button(win, text="Закрыть (Esc)", style="Accent.TButton",
                    command=close).place(relx=0.5, rely=0.97, anchor="s")
 
-    # ---------- ДЕЙСТВИЯ ----------
     def _admin_login(self):
         code = self.cfg.get("admin_code") or "6767"
         ans = messagebox.askstring(APP_NAME, "Введите код администратора:")
@@ -1113,8 +1099,10 @@ class VortexApp:
                 self.trend_parser.stop()
             except Exception as e:
                 self.root.after(0, lambda: self.gen_log.insert("end", f"[Анализ] Ошибка: {e}\n"))
-                try: self.trend_parser.stop()
-                except Exception: pass
+                try:
+                    self.trend_parser.stop()
+                except Exception:
+                    pass
                 info = self.generator.analyze_topic(topic, progress_cb=progress)
 
             hashtags = self.generator.smart_hashtags(topic, info)
@@ -1143,7 +1131,6 @@ class VortexApp:
 
         threading.Thread(target=run, daemon=True).start()
 
-    # ---------- СЛУЖЕБНЫЕ ----------
     def _on_publish_tick(self, when):
         self.log(f"[Публикация] Тик в {when.strftime('%H:%M')}")
         try:
@@ -1154,56 +1141,87 @@ class VortexApp:
 
     def _on_high_load(self):
         self.log("[Resource] Высокая нагрузка — снижаю активность")
-        try: self.controller.stop_all()
-        except Exception: pass
+        try:
+            self.controller.stop_all()
+        except Exception:
+            pass
 
     def _on_normal_load(self):
         self.log("[Resource] Норма — возвращаю активность")
-        try: self.controller.start_all()
-        except Exception: pass
+        try:
+            self.controller.start_all()
+        except Exception:
+            pass
 
     def _start_background(self):
         self.log("[Система] VORTEX Studio запущен.")
-        try: self.resource_monitor.start()
-        except Exception: pass
-        try: self.chat._ensure_provider()
-        except Exception: pass
+        try:
+            self.resource_monitor.start()
+        except Exception:
+            pass
+        try:
+            self.chat._ensure_provider()
+        except Exception:
+            pass
 
     def _tick_scheduler(self):
-        try: self.scheduler.tick()
-        except Exception: pass
-        try: self.controller.check_night_pause()
-        except Exception: pass
-        try: self.root.after(60000, self._tick_scheduler)
-        except Exception: pass
+        try:
+            self.scheduler.tick()
+        except Exception:
+            pass
+        try:
+            self.controller.check_night_pause()
+        except Exception:
+            pass
+        try:
+            self.root.after(60000, self._tick_scheduler)
+        except Exception:
+            pass
 
     def _autosave_loop(self):
-        try: save_config(self.cfg)
-        except Exception: pass
-        try: self.root.after(600000, self._autosave_loop)
-        except Exception: pass
+        try:
+            save_config(self.cfg)
+        except Exception:
+            pass
+        try:
+            self.root.after(600000, self._autosave_loop)
+        except Exception:
+            pass
 
     def show_window(self):
         try:
             self.root.deiconify()
             self.root.lift()
-        except Exception: pass
+        except Exception:
+            pass
 
     def hide_to_tray(self):
-        try: self.root.withdraw()
-        except Exception: pass
+        try:
+            self.root.withdraw()
+        except Exception:
+            pass
 
     def quit_app(self):
-        try: save_config(self.cfg)
-        except Exception: pass
-        try: self.automation.stop()
-        except Exception: pass
-        try: self.trading.stop()
-        except Exception: pass
-        try: self.resource_monitor.stop()
-        except Exception: pass
-        try: self.root.destroy()
-        except Exception: pass
+        try:
+            save_config(self.cfg)
+        except Exception:
+            pass
+        try:
+            self.automation.stop()
+        except Exception:
+            pass
+        try:
+            self.trading.stop()
+        except Exception:
+            pass
+        try:
+            self.resource_monitor.stop()
+        except Exception:
+            pass
+        try:
+            self.root.destroy()
+        except Exception:
+            pass
 
 
 def main():
