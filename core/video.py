@@ -12,30 +12,30 @@ except Exception:
 try:
     from moviepy.editor import (
         VideoClip, ColorClip, CompositeVideoClip,
-        TextClip, ImageClip, AudioFileClip, concatenate_videoclips
+        TextClip, ImageClip, AudioFileClip
     )
     MOVIEPY_OK = True
 except Exception:
     MOVIEPY_OK = False
 
 try:
-    from PIL import Image, ImageDraw
+    from PIL import Image
     PIL_OK = True
 except Exception:
     PIL_OK = False
 
 
 class TTS:
-    """Windows SAPI через pyttsx3. Русский голос уже в системе."""
     @staticmethod
     def synthesize(text: str, out_wav: Path) -> bool:
         if not TTS_OK:
             return False
         try:
             engine = pyttsx3.init()
-            # Приоритет русскому голосу
             for v in engine.getProperty("voices"):
-                if "ru" in (v.languages[0] if v.languages else "") or "Russian" in v.name:
+                langs = v.languages or []
+                lang_str = langs[0].decode("utf-8", "ignore") if isinstance(langs[0], bytes) else str(langs[0]) if langs else ""
+                if "ru" in lang_str.lower() or "russian" in v.name.lower():
                     engine.setProperty("voice", v.id)
                     break
             engine.setProperty("rate", 180)
@@ -71,10 +71,6 @@ class VideoBuilder:
             return None
 
     def build(self, topic, plan, out_name=None, banner_path=None, voice_text=None):
-        """
-        plan = {"duration": 15, "scenes": [...], "banner_insert_time": 5}
-        Возвращает путь к готовому mp4 или None.
-        """
         if not MOVIEPY_OK:
             self.log("[Video] moviepy не установлен")
             return None
@@ -88,7 +84,6 @@ class VideoBuilder:
             if not scenes:
                 scenes = [{"t": 0, "text": topic}]
 
-            # 1) Озвучка
             audio_path = None
             if TTS_OK:
                 text = voice_text or " ".join(s.get("text", "") for s in scenes)
@@ -98,10 +93,8 @@ class VideoBuilder:
                 else:
                     audio_path = None
 
-            # 2) Фон
             background = ColorClip(size=(w, h), color=bg, duration=duration)
 
-            # 3) Сцены — субтитры
             clips = [background]
             for s in scenes:
                 t = s.get("t", 0)
@@ -123,7 +116,6 @@ class VideoBuilder:
                 except Exception:
                     continue
 
-            # 4) Баннер (вставляется в интригующий момент)
             banner_img = self._make_banner_image(banner_path, w - 120, 420) if banner_path else None
             if banner_img is not None:
                 tmp_banner = self.output_dir / f"banner_{int(random.random()*1e6)}.png"
@@ -137,7 +129,6 @@ class VideoBuilder:
                 except Exception:
                     pass
 
-            # 5) Сборка
             final = CompositeVideoClip(clips, size=(w, h)).set_duration(duration)
             if audio_path and Path(audio_path).exists():
                 try:
