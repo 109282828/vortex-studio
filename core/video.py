@@ -3,12 +3,6 @@ import textwrap
 from pathlib import Path
 
 try:
-    import pyttsx3
-    TTS_OK = True
-except Exception:
-    TTS_OK = False
-
-try:
     from moviepy.editor import ColorClip, CompositeVideoClip, TextClip, ImageClip, AudioFileClip
     MOVIEPY_OK = True
 except Exception:
@@ -20,48 +14,18 @@ try:
 except Exception:
     PIL_OK = False
 
-
-class TTS:
-    @staticmethod
-    def synthesize(text: str, out_wav: Path, log=None) -> bool:
-        if not TTS_OK:
-            if log: log("[Video] pyttsx3 не установлен")
-            return False
-        try:
-            engine = pyttsx3.init()
-            voices = engine.getProperty("voices") or []
-            ru_voice = None
-            for v in voices:
-                langs = v.languages or []
-                lang_str = ""
-                if langs:
-                    try:
-                        lang_str = langs[0].decode("utf-8", "ignore") if isinstance(langs[0], bytes) else str(langs[0])
-                    except Exception:
-                        lang_str = str(langs[0])
-                if "ru" in lang_str.lower() or "russian" in (v.name or "").lower():
-                    ru_voice = v
-                    break
-            if ru_voice:
-                engine.setProperty("voice", ru_voice.id)
-                if log: log(f"[Video] Голос: {ru_voice.name}")
-            else:
-                if log: log("[Video] ⚠ Русский SAPI-голос не найден, озвучка будет на английском")
-            engine.setProperty("rate", 180)
-            engine.setProperty("volume", 1.0)
-            engine.save_to_file(text, str(out_wav))
-            engine.runAndWait()
-            return Path(out_wav).exists()
-        except Exception as e:
-            if log: log(f"[Video] Ошибка TTS: {e}")
-            return False
+try:
+    from core.voice import VoiceManager
+except Exception:
+    VoiceManager = None
 
 
 class VideoBuilder:
-    def __init__(self, log_cb=None, output_dir=None):
+    def __init__(self, log_cb=None, output_dir=None, voice=None):
         self.log = log_cb or (lambda m: None)
         self.output_dir = Path(output_dir or "data/videos")
         self.output_dir.mkdir(parents=True, exist_ok=True)
+        self.voice = voice or (VoiceManager(self.log) if VoiceManager else None)
 
     def _bg_color(self):
         return random.choice([(18, 14, 30), (10, 10, 20), (22, 12, 32),
@@ -89,19 +53,21 @@ class VideoBuilder:
             scenes = plan.get("scenes") or [{"t": 0, "text": topic}]
 
             audio_path = None
-            if TTS_OK:
+            if self.voice:
                 text = voice_text or " ".join(s.get("text", "") for s in scenes)
                 audio_path = self.output_dir / f"voice_{int(random.random()*1e6)}.wav"
-                if TTS.synthesize(text, audio_path, self.log):
-                    self.log("[Video] Озвучка сгенерирована")
+                if self.voice.synthesize(text, audio_path):
+                    self.log("[Video] Озвучка готова")
                 else:
+                    self.log("[Video] Озвучка не удалась")
                     audio_path = None
 
             background = ColorClip(size=(w, h), color=bg, duration=duration)
             clips = [background]
             for s in scenes:
                 t, txt = s.get("t", 0), s.get("text", "")
-                if not txt: continue
+                if not txt:
+                    continue
                 try:
                     tc = TextClip(
                         textwrap.fill(txt, 28 if quality == "fhd" else 22),
@@ -155,5 +121,5 @@ class VideoBuilder:
         new_plan["scenes"] = scenes
         new_plan["duration"] = plan.get("duration", 15)
         new_plan["banner_insert_time"] = random.randint(2, max(3, new_plan["duration"] // 2))
-        self.log("[Video] Клон — сцены перемешаны, новый фон и позиция баннера")
+        self.log("[Video] Клон — сцены перемешаны, новый фон и баннер")
         return self.build(topic, new_plan, banner_path=banner_path, quality=quality)
