@@ -13,7 +13,7 @@ from core import selectors as S
 
 
 class TrendParser:
-    """Парсит топовые видео TikTok по теме через Playwright."""
+    """Парсит тренды TikTok: поиск, звуки, конкуренты, лидерство."""
 
     def __init__(self, log_cb=None):
         self.log = log_cb or (lambda m: None)
@@ -41,6 +41,7 @@ class TrendParser:
         except Exception:
             pass
 
+    # ---------- Карточка ----------
     def _parse_card(self, card):
         try:
             likes = card.query_selector(S.CARD_LIKE)
@@ -60,11 +61,8 @@ class TrendParser:
         except Exception:
             return None
 
+    # ---------- Поиск по теме ----------
     def parse_topic(self, topic: str, limit: int = 30, progress_cb=None):
-        """
-        Ищет тему в TikTok и собирает до limit видео с метриками.
-        Возвращает список dicts.
-        """
         if not self.browser:
             if not self.start(headless=True):
                 return []
@@ -104,10 +102,8 @@ class TrendParser:
             self.log(f"[Trends] Ошибка парсинга: {e}")
             return results
 
+    # ---------- Анализ темы ----------
     def analyze(self, topic: str, limit: int = 30, progress_cb=None):
-        """
-        Возвращает агрегированный анализ трендов по теме.
-        """
         videos = self.parse_topic(topic, limit=limit, progress_cb=progress_cb)
         hashtags = {}
         authors = {}
@@ -138,3 +134,42 @@ class TrendParser:
             "top_authors": [a for a, _ in top_authors],
             "raw": videos,
         }
+
+    # ---------- Конкуренты (сам находит по теме) ----------
+    def find_competitors(self, topic: str, limit: int = 5):
+        data = self.analyze(topic, limit=30)
+        authors = data.get("top_authors") or []
+        return authors[:limit]
+
+    # ---------- Лидерство (кто больше лайков) ----------
+    def leaderboard(self, topic: str, limit: int = 10):
+        data = self.analyze(topic, limit=30)
+        raw = data.get("raw") or []
+        board = []
+        for v in raw:
+            try:
+                lk = v.get("likes", "0").replace("K", "000").replace("M", "000000")
+                lk = int("".join(ch for ch in lk if ch.isdigit()) or 0)
+            except Exception:
+                lk = 0
+            board.append({
+                "author": v.get("author", ""),
+                "likes": lk,
+                "desc": v.get("desc", "")[:80],
+                "url": v.get("url", ""),
+            })
+        board.sort(key=lambda x: -x["likes"])
+        return board[:limit]
+
+    # ---------- Звуки (тренды аудио) ----------
+    def trending_sounds(self, topic: str, limit: int = 10):
+        data = self.analyze(topic, limit=30)
+        raw = data.get("raw") or []
+        sounds = {}
+        for v in raw:
+            desc = v.get("desc", "")
+            for word in desc.split():
+                if word.startswith("#") and ("sound" in word.lower() or "звук" in word.lower()):
+                    sounds[word.lower()] = sounds.get(word.lower(), 0) + 1
+        top = sorted(sounds.items(), key=lambda x: -x[1])[:limit]
+        return [s for s, _ in top]
