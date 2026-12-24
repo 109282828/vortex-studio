@@ -1,23 +1,25 @@
 import sys
 import os
+import time
+import threading
 import tkinter as tk
 from tkinter import ttk, messagebox
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-from config import load_config, save_config, ICON_FILE, APP_NAME, ensure_dirs
+from config import load_config, save_config, ICON_FILE, APP_NAME, ensure_dirs, DATA_DIR
 from icon_gen import generate_icon
 from vpn_hook import ensure_vpn
 
 from core.accounts import AccountsManager
-from core.scheduler import Scheduler, in_pause_window
+from core.scheduler import Scheduler
 from core.analytics import Analytics
 from core.generator import Generator
 from core.chat import Chat
 from core.console import Console
 from core.screen import ScreenGrid
-from core.automation import AutomationStub
+from core.automation import TikTokAutomation
 
 try:
     from tray import TrayApp
@@ -31,6 +33,8 @@ class VortexApp:
         self.root = root
         self.cfg = load_config()
         ensure_dirs()
+
+        # Модули
         self.console = Console()
         self.accounts = AccountsManager()
         self.scheduler = Scheduler(self.accounts, self.log)
@@ -38,14 +42,16 @@ class VortexApp:
         self.generator = Generator(self.log)
         self.chat = Chat()
         self.screen = ScreenGrid(40)
-        self.automation = AutomationStub(self.log)
+        self.automation = TikTokAutomation(self.log, headless=False)
 
+        # Иконка
         if not ICON_FILE.exists():
             try:
                 generate_icon(ICON_FILE)
             except Exception:
                 pass
 
+        # Окно
         self.root.title(APP_NAME)
         self.root.geometry("1200x760")
         self.root.minsize(1000, 650)
@@ -59,13 +65,16 @@ class VortexApp:
         except Exception:
             pass
 
+        # Стили и вкладки
         self._setup_styles()
         self._build_header()
         self._build_tabs()
 
+        # VPN
         if self.cfg["settings"].get("auto_vpn"):
             self.root.after(1200, self._check_vpn)
 
+        # Трей
         self.tray = None
         if HAS_TRAY:
             try:
@@ -77,6 +86,10 @@ class VortexApp:
         self.root.protocol("WM_DELETE_WINDOW", self.hide_to_tray)
         self.root.after(200, self._start_background)
 
+        # Периодический тик планировщика
+        self._tick_scheduler()
+
+    # ---------- ЛОГИ ----------
     def log(self, text):
         try:
             self.console.log(text)
@@ -91,6 +104,7 @@ class VortexApp:
         except Exception:
             pass
 
+    # ---------- СТИЛИ ----------
     def _setup_styles(self):
         style = ttk.Style()
         try:
@@ -110,12 +124,17 @@ class VortexApp:
         style.configure("Accent.TButton", background=accent, foreground="#ffffff",
                         font=("Segoe UI", 10, "bold"), borderwidth=0)
         style.map("Accent.TButton", background=[("active", "#a78bfa")])
-        style.configure("Ghost.TButton", background=card, foreground=fg, font=("Segoe UI", 10), borderwidth=0)
+        style.configure("Ghost.TButton", background=card, foreground=fg,
+                        font=("Segoe UI", 10), borderwidth=0)
         style.map("Ghost.TButton", background=[("active", "#1a1a25")])
         style.configure("TNotebook", background=bg, borderwidth=0)
-        style.configure("TNotebook.Tab", background=card, foreground=dim, padding=[14, 8], font=("Segoe UI", 10))
-        style.map("TNotebook.Tab", background=[("selected", "#1a1a25")], foreground=[("selected", "#ffffff")])
+        style.configure("TNotebook.Tab", background=card, foreground=dim,
+                        padding=[14, 8], font=("Segoe UI", 10))
+        style.map("TNotebook.Tab",
+                  background=[("selected", "#1a1a25")],
+                  foreground=[("selected", "#ffffff")])
 
+    # ---------- ШАПКА ----------
     def _build_header(self):
         top = ttk.Frame(self.root)
         top.pack(fill="x", padx=20, pady=(16, 8))
@@ -128,6 +147,7 @@ class VortexApp:
         ttk.Button(right, text="Зайти как админ", style="Accent.TButton",
                    command=self._admin_login).pack(side="right", padx=4)
 
+    # ---------- ВКЛАДКИ ----------
     def _build_tabs(self):
         self.notebook = ttk.Notebook(self.root)
         self.notebook.pack(fill="both", expand=True, padx=20, pady=10)
@@ -136,6 +156,7 @@ class VortexApp:
             frame = ttk.Frame(self.notebook, padding=16)
             self.notebook.add(frame, text=name)
             self.tabs[name] = frame
+
         self._render_accounts_tab()
         self._render_generation_tab()
         self._render_publishing_tab()
@@ -260,6 +281,7 @@ class VortexApp:
         for c in range(8):
             grid.columnconfigure(c, weight=1)
 
+    # ---------- ДЕЙСТВИЯ ----------
     def _select_tab(self, name):
         try:
             self.notebook.select(self.tabs[name])
@@ -348,10 +370,22 @@ class VortexApp:
             pass
 
     def _start_all(self):
+        if not self.automation.start():
+            messagebox.showerror(APP_NAME, "Playwright не установлен или браузер не запустился.")
+            return
         self.scheduler.start()
         for acc in self.accounts.list():
             self.log(f"[Запуск] {acc['username']} — {acc['status']}")
-        self.automation.start()
+            threading.Thread(target=self._run_account, args=(acc,), daemon=True).start()
+
+    def _run_account(self, acc):
+        try:
+            username = acc.get("username")
+            topic = acc.get("topic", "тренды")
+            self.automation.login(username, DATA_DIR)
+            self.automation.warmup_account(username, topic, DATA_DIR, minutes=60)
+        except Exception as e:
+            self.log(f"[Ошибка] {acc.get('username')}: {e}")
 
     def _pause_all(self):
         self.scheduler.stop()
@@ -374,10 +408,12 @@ class VortexApp:
             info = self.generator.analyze_topic(topic, progress_cb=progress)
             plan = self.generator.build_video_plan(topic, info["best_duration"])
             self.root.after(0, lambda: self.gen_log.insert(
-                "end", f"[Готово] Длительность {plan['duration']}с, баннер в {plan['banner_insert_time']}с\n"))
+                "end", f"[Готово] Длительность {plan['duration']}с\n"))
             self.root.after(0, lambda: self.gen_log.see("end"))
+            accs = self.accounts.list()
+            if accs:
+                self.log(f"[Публикация] {accs[0]['username']} — запуск (демо)")
 
-        import threading
         threading.Thread(target=run, daemon=True).start()
 
     def _send_chat(self):
@@ -399,6 +435,18 @@ class VortexApp:
     def _start_background(self):
         self.log("[Система] VORTEX Studio запущен.")
 
+    def _tick_scheduler(self):
+        try:
+            if getattr(self, "scheduler", None):
+                self.scheduler.tick()
+        except Exception:
+            pass
+        try:
+            self.root.after(60000, self._tick_scheduler)
+        except Exception:
+            pass
+
+    # ---------- ОКНО / ТРЕЙ ----------
     def show_window(self):
         try:
             self.root.deiconify()
@@ -415,6 +463,10 @@ class VortexApp:
     def quit_app(self):
         try:
             save_config(self.cfg)
+        except Exception:
+            pass
+        try:
+            self.automation.stop()
         except Exception:
             pass
         try:
