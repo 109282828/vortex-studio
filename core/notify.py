@@ -1,38 +1,10 @@
-import sys
 import threading
 
 try:
-    import ctypes
-    from ctypes import wintypes
-    WIN_NOTIFY = True
+    from plyer import notification as _plyer_notify
+    PLYER_OK = True
 except Exception:
-    WIN_NOTIFY = False
-
-
-def _windows_balloon(title: str, message: str):
-    if not WIN_NOTIFY:
-        return
-    try:
-        # Простейшее уведомление через tkinter-окно, если приложение активно
-        import tkinter as tk
-        root = tk.Tk()
-        root.withdraw()
-        root.title(title)
-        root.after(4000, root.destroy)
-        root.bell()
-        root.deiconify()
-        root.geometry("320x80+%d+%d" % (
-            root.winfo_screenwidth() - 340, 20))
-        root.configure(bg="#12121a")
-        lbl = tk.Label(root, text=f"{title}\n{message}",
-                       bg="#12121a", fg="#e8e6f2",
-                       font=("Segoe UI", 10), padx=16, pady=12,
-                       wraplength=290, justify="left")
-        lbl.pack(fill="both", expand=True)
-        root.attributes("-topmost", True)
-        root.mainloop()
-    except Exception:
-        pass
+    PLYER_OK = False
 
 
 class Notifier:
@@ -44,5 +16,37 @@ class Notifier:
         if not self.enabled:
             return
         self.log(f"[Notify] {title}: {message}")
-        threading.Thread(target=_windows_balloon,
-                         args=(title, message), daemon=True).start()
+        threading.Thread(target=self._send, args=(title, message), daemon=True).start()
+
+    def _send(self, title, message):
+        if PLYER_OK:
+            try:
+                _plyer_notify.notify(
+                    title=str(title),
+                    message=str(message),
+                    app_name="VORTEX Studio",
+                    timeout=5,
+                )
+                return
+            except Exception as e:
+                self.log(f"[Notify] plyer ошибка: {e}")
+        # фолбэк — PowerShell balloon на Windows
+        try:
+            import subprocess, base64
+            ps = (
+                "Add-Type -AssemblyName System.Windows.Forms;"
+                "$n = New-Object System.Windows.Forms.NotifyIcon;"
+                "$n.Icon = [System.Drawing.SystemIcons]::Information;"
+                "$n.Visible = $true;"
+                f"$n.ShowBalloonTip(5000, '{title.replace(chr(39), chr(39)*2)}', '{message.replace(chr(39), chr(39)*2)}', [System.Windows.Forms.ToolTipIcon]::Info);"
+                "Start-Sleep -Seconds 6;"
+                "$n.Dispose();"
+            )
+            enc = base64.b64encode(ps.encode("utf-16le")).decode("ascii")
+            subprocess.Popen(
+                ["powershell", "-NoProfile", "-EncodedCommand", enc],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            )
+        except Exception as e:
+            self.log(f"[Notify] PowerShell ошибка: {e}")
