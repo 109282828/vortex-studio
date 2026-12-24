@@ -4,8 +4,6 @@ from pathlib import Path
 
 
 class Analytics:
-    """Хранит и анализирует метрики опубликованных видео."""
-
     def __init__(self, log_cb=None, data_dir=None):
         self.log = log_cb or (lambda m: None)
         self.data_dir = Path(data_dir or "data/analytics")
@@ -84,19 +82,39 @@ class Analytics:
         }
 
     def recommendations(self):
-        """Простые выводы на основе данных."""
         s = self.summary()
         if not s["count"]:
             return ["Пока нет опубликованных видео — начни с генерации."]
-        recs = []
-        recs.append(f"Всего видео: {s['count']}, средние просмотры: {s['avg_views']}.")
+        recs = [f"Всего видео: {s['count']}, средние просмотры: {s['avg_views']}."]
         if s.get("top_video"):
             recs.append(f"Лучшее видео: «{s['top_video']['video']}» — {s['top_video'].get('views', 0)} просмотров.")
         if s["avg_views"] < 1000:
             recs.append("Средние просмотры низкие — попробуй сменить длительность или тему.")
         elif s["avg_views"] < 10000:
-            recs.append("Средние просмотры стабильные — можно масштабировать.")
+            recs.append("Просмотры стабильные — можно масштабировать.")
         else:
             recs.append("Хорошие просмотры — делай похожие видео.")
         recs.append("Добавляй баннер в интригующий момент — это держит зрителя.")
         return recs
+
+    def leaderboard(self, limit=10):
+        """Список лидерства по просмотрам."""
+        vids = sorted(self.videos, key=lambda x: x.get("views", 0), reverse=True)
+        return vids[:limit]
+
+    def daily_report(self):
+        """Отчёт за сегодняшний день."""
+        today = datetime.now().strftime("%Y-%m-%d")
+        today_videos = [v for v in self.videos if v.get("date", "").startswith(today)]
+        s = self.summary()
+        return {
+            "date": today,
+            "videos_today": len(today_videos),
+            "views_today": sum(v.get("views", 0) for v in today_videos),
+            "likes_today": sum(v.get("likes", 0) for v in today_videos),
+            "total_videos": s["count"],
+            "total_views": s["total_views"],
+            "avg_views": s["avg_views"],
+            "top_video": s.get("top_video"),
+            "recommendations": self.recommendations(),
+        }
