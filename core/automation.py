@@ -62,9 +62,8 @@ class TikTokAutomation:
         self.contexts = {}
         self.pages = {}
         self.running = False
-        # CDP-сессии для стрима
-        self._cdp = {}
-        self._frames = {}   # username → последний base64 JPEG-кадр
+        self._cdp = {}     # username -> CDPSession
+        self._frames = {}  # username -> base64 JPEG
 
     # ---------- Запуск браузера ----------
     def start(self):
@@ -91,11 +90,11 @@ class TikTokAutomation:
             return False
 
     def stop(self):
-        try:
-            for u in list(self._cdp.keys()):
+        for u in list(self._cdp.keys()):
+            try:
                 self._stop_screencast(u)
-        except Exception:
-            pass
+            except Exception:
+                pass
         try:
             if self.browser:
                 self.browser.close()
@@ -151,8 +150,7 @@ class TikTokAutomation:
             self.log(f"[Automation] Не удалось сохранить состояние {username}: {e}")
 
     # ---------- CDP SCREENCAST (живая трансляция) ----------
-    def start_screencast(self, username, quality=50, max_width=480, max_height=270):
-        """Запускает живую трансляцию экрана страницы через CDP."""
+    def start_screencast(self, username, quality=55, max_width=640, max_height=360):
         try:
             page = self.pages.get(username)
             if not page:
@@ -168,6 +166,9 @@ class TikTokAutomation:
                     data = params.get("data")
                     if data:
                         self._frames[username] = data
+                    sid = params.get("sessionId")
+                    if sid is not None:
+                        cdp.send("Page.screencastFrameAck", {"sessionId": sid})
                 except Exception:
                     pass
 
@@ -177,27 +178,8 @@ class TikTokAutomation:
                 "quality": quality,
                 "maxWidth": max_width,
                 "maxHeight": max_height,
-                "everyNthFrame": 2,
+                "everyNthFrame": 1,
             })
-
-            # Подтверждаем первый кадр (иначе Chromium остановит поток)
-            def ack(session_id):
-                try:
-                    cdp.send("Page.screencastFrameAck", {"sessionId": session_id})
-                except Exception:
-                    pass
-
-            # На каждый кадр отвечаем ack через listener
-            original = cdp.on
-
-            def on_frame_wrap(params):
-                on_frame(params)
-                try:
-                    ack(params.get("sessionId", 0))
-                except Exception:
-                    pass
-            cdp.remove_listener("Page.screencastFrame", on_frame)
-            cdp.on("Page.screencastFrame", on_frame_wrap)
 
             self.log(f"[Screen] {username} — трансляция запущена")
             return True
@@ -226,11 +208,9 @@ class TikTokAutomation:
         self.log(f"[Screen] {username} — трансляция остановлена")
 
     def get_frame(self, username):
-        """Возвращает base64 JPEG-кадр последнего состояния (или None)."""
         return self._frames.get(username)
 
     def take_screenshot(self, username, path):
-        """Скриншот (запасной вариант)."""
         try:
             page = self.pages.get(username)
             if not page:
@@ -316,7 +296,6 @@ class TikTokAutomation:
         try:
             page = self._get_page(username)
             page.goto("https://www.tiktok.com/foryou", timeout=30000)
-            # Автоматически стартуем трансляцию
             self.start_screencast(username)
             self.log(f"[Automation] {username} — страница открыта")
             return True
