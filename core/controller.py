@@ -18,7 +18,6 @@ class AccountController:
         self.refresh_interval = refresh_interval
         self.silence_minutes = silence_minutes
         self.warmup_minutes = warmup_minutes
-
         self.running = False
         self.silence_until = None
         self.paused_accounts = set()
@@ -61,6 +60,10 @@ class AccountController:
         if username in self._warmup_started:
             return
         self._warmup_started.add(username)
+        try:
+            self.accounts.set_status(username, "прогрев 24ч")
+        except Exception:
+            pass
         topic = acc.get("topic") or "fyp"
 
         def worker():
@@ -116,6 +119,7 @@ class AccountController:
                     self.log(f"[Controller] Ошибка остановки {uname}: {e}")
                 time.sleep(random.uniform(*self.stop_interval))
             self.running = False
+            self._warmup_started.clear()
             self.log("[Controller] Все боты остановлены")
 
         threading.Thread(target=worker, daemon=True).start()
