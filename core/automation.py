@@ -1,5 +1,6 @@
 import random
 import time
+import base64
 from pathlib import Path
 
 try:
@@ -61,6 +62,9 @@ class TikTokAutomation:
         self.contexts = {}
         self.pages = {}
         self.running = False
+        # CDP-сессии для стрима
+        self._cdp = {}
+        self._frames = {}   # username → последний base64 JPEG-кадр
 
     # ---------- Запуск браузера ----------
     def start(self):
@@ -88,6 +92,11 @@ class TikTokAutomation:
 
     def stop(self):
         try:
+            for u in list(self._cdp.keys()):
+                self._stop_screencast(u)
+        except Exception:
+            pass
+        try:
             if self.browser:
                 self.browser.close()
             if self.pw:
@@ -97,6 +106,8 @@ class TikTokAutomation:
         self.running = False
         self.contexts.clear()
         self.pages.clear()
+        self._cdp.clear()
+        self._frames.clear()
         self.log("[Automation] Остановлено")
 
     # ---------- Профиль / страница ----------
@@ -138,6 +149,97 @@ class TikTokAutomation:
             self.contexts[username].storage_state(path=str(user_dir / "state.json"))
         except Exception as e:
             self.log(f"[Automation] Не удалось сохранить состояние {username}: {e}")
+
+    # ---------- CDP SCREENCAST (живая трансляция) ----------
+    def start_screencast(self, username, quality=50, max_width=480, max_height=270):
+        """Запускает живую трансляцию экрана страницы через CDP."""
+        try:
+            page = self.pages.get(username)
+            if not page:
+                return False
+            if username in self._cdp:
+                return True
+
+            cdp = page.context.new_cdp_session(page)
+            self._cdp[username] = cdp
+
+            def on_frame(params):
+                try:
+                    data = params.get("data")
+                    if data:
+                        self._frames[username] = data
+                except Exception:
+                    pass
+
+            cdp.on("Page.screencastFrame", on_frame)
+            cdp.send("Page.startScreencast", {
+                "format": "jpeg",
+                "quality": quality,
+                "maxWidth": max_width,
+                "maxHeight": max_height,
+                "everyNthFrame": 2,
+            })
+
+            # Подтверждаем первый кадр (иначе Chromium остановит поток)
+            def ack(session_id):
+                try:
+                    cdp.send("Page.screencastFrameAck", {"sessionId": session_id})
+                except Exception:
+                    pass
+
+            # На каждый кадр отвечаем ack через listener
+            original = cdp.on
+
+            def on_frame_wrap(params):
+                on_frame(params)
+                try:
+                    ack(params.get("sessionId", 0))
+                except Exception:
+                    pass
+            cdp.remove_listener("Page.screencastFrame", on_frame)
+            cdp.on("Page.screencastFrame", on_frame_wrap)
+
+            self.log(f"[Screen] {username} — трансляция запущена")
+            return True
+        except Exception as e:
+            self.log(f"[Screen] Ошибка запуска {username}: {e}")
+            return False
+
+    def _stop_screencast(self, username):
+        try:
+            cdp = self._cdp.pop(username, None)
+            if cdp:
+                try:
+                    cdp.send("Page.stopScreencast")
+                except Exception:
+                    pass
+                try:
+                    cdp.detach()
+                except Exception:
+                    pass
+            self._frames.pop(username, None)
+        except Exception:
+            pass
+
+    def stop_screencast(self, username):
+        self._stop_screencast(username)
+        self.log(f"[Screen] {username} — трансляция остановлена")
+
+    def get_frame(self, username):
+        """Возвращает base64 JPEG-кадр последнего состояния (или None)."""
+        return self._frames.get(username)
+
+    def take_screenshot(self, username, path):
+        """Скриншот (запасной вариант)."""
+        try:
+            page = self.pages.get(username)
+            if not page:
+                return False
+            page.screenshot(path=str(path), type="jpeg", quality=60)
+            return True
+        except Exception as e:
+            self.log(f"[Automation] Скрин {username} не удался: {e}")
+            return False
 
     # ---------- Капча ----------
     def _has_captcha(self, page):
@@ -197,6 +299,7 @@ class TikTokAutomation:
     # ---------- Управление аккаунтом ----------
     def stop_account(self, username):
         try:
+            self._stop_screencast(username)
             page = self.pages.pop(username, None)
             if page:
                 try:
@@ -213,6 +316,8 @@ class TikTokAutomation:
         try:
             page = self._get_page(username)
             page.goto("https://www.tiktok.com/foryou", timeout=30000)
+            # Автоматически стартуем трансляцию
+            self.start_screencast(username)
             self.log(f"[Automation] {username} — страница открыта")
             return True
         except Exception as e:
@@ -348,7 +453,6 @@ class TikTokAutomation:
             self.log(f"[Analytics] Ошибка {username}: {e}")
             return []
 
-    # ---------- Теневой бан ----------
     def check_shadowban(self, username):
         try:
             page = self._get_page(username)
@@ -362,7 +466,6 @@ class TikTokAutomation:
         except Exception:
             return False
 
-    # ---------- Смена профиля ----------
     def update_profile(self, username, nickname=None, bio=None, avatar_path=None):
         try:
             page = self._get_page(username)
