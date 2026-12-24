@@ -1,10 +1,11 @@
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 
 PAUSE_START = "23:00"
 PAUSE_END = "03:00"
 
 BEST_HOURS = [9, 12, 15, 18, 21]
+
 
 def in_pause_window(now=None):
     now = now or datetime.now()
@@ -20,7 +21,7 @@ class Scheduler:
         self.log = log_cb or (lambda m: None)
         self.running = False
         self.last_publish_minute = None
-        self.publish_callbacks = []   # функции, вызываемые в момент публикации
+        self.publish_callbacks = []
 
     def start(self):
         self.running = True
@@ -56,11 +57,9 @@ class Scheduler:
                     self.log(f"[Scheduler] Ошибка callback: {e}")
 
     def get_best_time(self, account):
-        """Возвращает ближайшее лучшее время для аккаунта."""
         now = datetime.now()
         for hour in BEST_HOURS:
             t = now.replace(hour=hour, minute=0, second=0, microsecond=0)
             if t > now:
                 return t
-        t = now.replace(hour=BEST_HOURS[0], minute=0, second=0, microsecond=0)
-        return t.replace(day=now.day + 1)
+        return (now + timedelta(days=1)).replace(hour=BEST_HOURS[0], minute=0, second=0, microsecond=0)
