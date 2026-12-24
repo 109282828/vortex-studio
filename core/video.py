@@ -1,4 +1,3 @@
-import os
 import random
 import textwrap
 from pathlib import Path
@@ -11,8 +10,7 @@ except Exception:
 
 try:
     from moviepy.editor import (
-        VideoClip, ColorClip, CompositeVideoClip,
-        TextClip, ImageClip, AudioFileClip
+        ColorClip, CompositeVideoClip, TextClip, ImageClip, AudioFileClip
     )
     MOVIEPY_OK = True
 except Exception:
@@ -70,16 +68,25 @@ class VideoBuilder:
         except Exception:
             return None
 
-    def build(self, topic, plan, out_name=None, banner_path=None, voice_text=None):
+    def build(self, topic, plan, out_name=None, banner_path=None,
+              voice_text=None, quality="fhd"):
+        """
+        quality: 'fhd' (1080x1920) или '4k' (2160x3840).
+        """
         if not MOVIEPY_OK:
             self.log("[Video] moviepy не установлен")
             return None
 
         try:
             duration = int(plan.get("duration", 15))
-            w, h = 1080, 1920
-            bg = self._bg_color()
+            if quality == "4k":
+                w, h = 2160, 3840
+                font_size = 96
+            else:
+                w, h = 1080, 1920
+                font_size = 56
 
+            bg = self._bg_color()
             scenes = plan.get("scenes", [])
             if not scenes:
                 scenes = [{"t": 0, "text": topic}]
@@ -103,8 +110,8 @@ class VideoBuilder:
                     continue
                 try:
                     tc = TextClip(
-                        textwrap.fill(txt, 28),
-                        fontsize=56,
+                        textwrap.fill(txt, 28 if quality == "fhd" else 22),
+                        fontsize=font_size,
                         color="white",
                         font="Arial",
                         method="caption",
@@ -137,10 +144,10 @@ class VideoBuilder:
                     pass
 
             if not out_name:
-                out_name = f"video_{int(random.random()*1e6)}.mp4"
+                out_name = f"video_{int(random.random()*1e6)}_{quality}.mp4"
             out_path = self.output_dir / out_name
 
-            self.log(f"[Video] Монтаж: {out_path}")
+            self.log(f"[Video] Монтаж ({quality}): {out_path}")
             final.write_videofile(
                 str(out_path),
                 fps=24,
@@ -156,3 +163,12 @@ class VideoBuilder:
         except Exception as e:
             self.log(f"[Video] Ошибка: {e}")
             return None
+
+    def clone_best(self, topic, plan, banner_path=None, quality="fhd"):
+        """Клон лучшего видео — тот же план, но другой фон и слегка другие сцены."""
+        new_plan = dict(plan)
+        new_plan["scenes"] = [
+            {"t": s.get("t", 0), "text": s.get("text", "")} for s in plan.get("scenes", [])
+        ]
+        new_plan["duration"] = plan.get("duration", 15)
+        return self.build(topic, new_plan, banner_path=banner_path, quality=quality)
