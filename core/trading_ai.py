@@ -1,11 +1,9 @@
-import random
-import time
 import json
+import time
 from pathlib import Path
 
 PAIRS = ["USD/JPY OTC", "EUR/USD OTC", "GBP/USD OTC", "USD/CHF OTC",
          "AUD/USD OTC", "EUR/JPY OTC", "USD/CAD OTC", "NZD/USD OTC"]
-BTC_FORBIDDEN = ["BTC", "BTC-PERP", "XBT"]
 
 
 class TradingAI:
@@ -14,51 +12,69 @@ class TradingAI:
         self.data_dir = Path(data_dir or "data/trading")
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.errors_file = self.data_dir / "errors.json"
-        self.errors = self._load_errors()
+        self.results_file = self.data_dir / "results.json"
+        self.errors = self._load(self.errors_file)
+        self.results = self._load(self.results_file)
         self.strategies = [
-            "отбой от уровня", "пробой канала", "тренд по EMA",
-            "RSI-дивиргенция", "уровень Фибоначчи", "объёмный всплеск"
+            "отбой от уровня",
+            "пробой канала",
+            "тренд по EMA",
+            "RSI-дивергенция",
+            "уровень Фибоначчи",
+            "объёмный всплеск",
         ]
 
-    def _load_errors(self):
-        if self.errors_file.exists():
+    def _load(self, path):
+        if path.exists():
             try:
-                with open(self.errors_file, "r", encoding="utf-8") as f:
+                with open(path, "r", encoding="utf-8") as f:
                     return json.load(f)
             except Exception:
                 return []
         return []
 
-    def _save_errors(self):
+    def _save(self, path, data):
         try:
-            tmp = self.errors_file.with_suffix(".tmp")
+            tmp = path.with_suffix(".tmp")
             with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(self.errors, f, ensure_ascii=False, indent=2)
-            tmp.replace(self.errors_file)
+                json.dump(data, f, ensure_ascii=False, indent=2)
+            tmp.replace(path)
         except Exception:
             pass
 
     def remember_error(self, text):
         self.errors.append({"text": text, "time": time.time()})
-        self._save_errors()
+        self._save(self.errors_file, self.errors)
 
-    def pick_pair(self):
-        # Приоритет USD/JPY OTC, BTC исключён
-        if random.random() < 0.5:
-            return "USD/JPY OTC"
-        return random.choice([p for p in PAIRS if p != "USD/JPY OTC"])
-
-    def pick_strategy(self):
-        return random.choice(self.strategies)
-
-    def simulate_step(self):
-        pair = self.pick_pair()
-        strategy = self.pick_strategy()
-        success = random.random() > 0.35
-        profit = round(random.uniform(1.5, 12.0), 2) if success else round(-random.uniform(0.5, 5.0), 2)
-        return {
+    def record_result(self, name, direction, amount, profit, pair, strategy):
+        self.results.append({
+            "name": name,
+            "direction": direction,
+            "amount": amount,
+            "profit": profit,
             "pair": pair,
             "strategy": strategy,
-            "success": success,
-            "profit": profit,
+            "time": time.time(),
+        })
+        self.results = self.results[-500:]
+        self._save(self.results_file, self.results)
+
+    def pick_pair(self):
+        return "USD/JPY OTC"
+
+    def pick_strategy(self):
+        return self.strategies[0]
+
+    def decide(self, market_data):
+        if not market_data or "price" not in market_data:
+            return None
+        price = float(market_data.get("price") or 0)
+        prev = float(market_data.get("prev") or price)
+        if price <= 0:
+            return None
+        direction = "long" if price >= prev else "short"
+        return {
+            "pair": self.pick_pair(),
+            "strategy": self.pick_strategy(),
+            "direction": direction,
         }
