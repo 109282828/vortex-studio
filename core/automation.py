@@ -35,17 +35,34 @@ class HumanBehavior:
         except Exception:
             pass
 
+    @staticmethod
+    def type_text(page, selector, text, min_delay=40, max_delay=120):
+        try:
+            el = page.query_selector(selector)
+            if not el:
+                return False
+            el.click()
+            for ch in text:
+                page.keyboard.type(ch)
+                HumanBehavior.pause(min_delay / 1000, max_delay / 1000)
+            return True
+        except Exception:
+            return False
+
 
 class TikTokAutomation:
-    def __init__(self, log_cb=None, headless=False):
+    def __init__(self, log_cb=None, notify_cb=None, headless=False, data_dir=None):
         self.log = log_cb or (lambda m: None)
+        self.notify = notify_cb or (lambda t, m: None)
         self.headless = headless
+        self.data_dir = Path(data_dir or "data")
         self.pw = None
         self.browser = None
         self.contexts = {}
         self.pages = {}
         self.running = False
 
+    # ---------- Запуск браузера ----------
     def start(self):
         if not PLAYWRIGHT_OK:
             self.log("[Automation] Playwright не установлен.")
@@ -75,10 +92,14 @@ class TikTokAutomation:
         self.pages.clear()
         self.log("[Automation] Остановлено")
 
-    def _get_context(self, username, data_dir):
+    # ---------- Профиль / страница ----------
+    def _profile_dir(self, username):
+        return self.data_dir / f"profile_{username.replace('@', '').replace(' ', '_')}"
+
+    def _get_context(self, username):
         if username in self.contexts:
             return self.contexts[username]
-        user_dir = Path(data_dir) / f"profile_{username.replace('@', '').replace(' ', '_')}"
+        user_dir = self._profile_dir(username)
         user_dir.mkdir(parents=True, exist_ok=True)
         state_file = user_dir / "state.json"
         ctx = self.browser.new_context(
@@ -92,35 +113,58 @@ class TikTokAutomation:
         self.contexts[username] = ctx
         return ctx
 
-    def _get_page(self, username, data_dir):
+    def _get_page(self, username):
         if username in self.pages:
             return self.pages[username]
-        ctx = self._get_context(username, data_dir)
+        ctx = self._get_context(username)
         page = ctx.new_page()
         self.pages[username] = page
         return page
 
-    def _save_state(self, username, data_dir):
+    def _save_state(self, username):
         try:
-            user_dir = Path(data_dir) / f"profile_{username.replace('@', '').replace(' ', '_')}"
+            user_dir = self._profile_dir(username)
             user_dir.mkdir(parents=True, exist_ok=True)
             self.contexts[username].storage_state(path=str(user_dir / "state.json"))
         except Exception as e:
             self.log(f"[Automation] Не удалось сохранить состояние {username}: {e}")
 
-    def login(self, username, data_dir, login=None, password=None):
+    # ---------- Капча ----------
+    def _has_captcha(self, page):
         try:
-            page = self._get_page(username, data_dir)
+            if page.query_selector(S.CAPTCHA_IFRAME):
+                return True
+            if page.query_selector('div[class*="captcha"]'):
+                return True
+            return False
+        except Exception:
+            return False
+
+    def _handle_captcha(self, username, page, wait_seconds=120):
+        if not self._has_captcha(page):
+            return False
+        self.log(f"[Captcha] {username} — капча, пауза")
+        self.notify("VORTEX Studio", f"Капча на аккаунте {username} — нужно подтвердить")
+        try:
+            page.wait_for_timeout(wait_seconds * 1000)
+        except Exception:
+            pass
+        return True
+
+    # ---------- Вход ----------
+    def login(self, username, login=None, password=None):
+        try:
+            page = self._get_page(username)
             page.goto("https://www.tiktok.com/", timeout=30000)
             HumanBehavior.pause(2, 3)
             if page.query_selector(S.FOLLOW_BUTTON) or page.query_selector(S.VIDEO_ITEM):
                 self.log(f"[Login] {username} уже авторизован")
                 return True
             if not login or not password:
-                self.log(f"[Login] {username} — ручной вход, открою окно")
+                self.log(f"[Login] {username} — ручной вход, открываю окно")
                 page.goto("https://www.tiktok.com/login", timeout=30000)
                 page.wait_for_timeout(120000)
-                self._save_state(username, data_dir)
+                self._save_state(username)
                 return True
             page.click(S.LOGIN_BUTTON)
             HumanBehavior.pause(1, 2)
@@ -128,19 +172,55 @@ class TikTokAutomation:
             page.fill(S.LOGIN_PASSWORD, password)
             page.click(S.LOGIN_SUBMIT)
             HumanBehavior.pause(2, 4)
-            if page.query_selector(S.CAPTCHA_IFRAME):
-                self.log(f"[Login] {username} — капча, подтверди вручную")
-                page.wait_for_timeout(120000)
-            self._save_state(username, data_dir)
+            self._handle_captcha(username, page)
+            self._save_state(username)
             self.log(f"[Login] {username} — вход выполнен")
             return True
         except Exception as e:
             self.log(f"[Login] Ошибка {username}: {e}")
             return False
 
-    def warmup_account(self, username, topic, data_dir, minutes=60):
+    # ---------- Управление аккаунтом ----------
+    def stop_account(self, username):
         try:
-            page = self._get_page(username, data_dir)
+            page = self.pages.pop(username, None)
+            if page:
+                try:
+                    page.close()
+                except Exception:
+                    pass
+            self.log(f"[Automation] {username} — страница закрыта")
+            return True
+        except Exception as e:
+            self.log(f"[Automation] Ошибка stop_account {username}: {e}")
+            return False
+
+    def start_account(self, username):
+        try:
+            page = self._get_page(username)
+            page.goto("https://www.tiktok.com/foryou", timeout=30000)
+            self.log(f"[Automation] {username} — страница открыта")
+            return True
+        except Exception as e:
+            self.log(f"[Automation] Ошибка start_account {username}: {e}")
+            return False
+
+    def refresh_account(self, username):
+        try:
+            page = self.pages.get(username)
+            if not page:
+                return False
+            page.reload(timeout=30000)
+            self.log(f"[Automation] {username} — страница обновлена")
+            return True
+        except Exception as e:
+            self.log(f"[Automation] Ошибка refresh_account {username}: {e}")
+            return False
+
+    # ---------- Прогрев ----------
+    def warmup_account(self, username, topic, minutes=60):
+        try:
+            page = self._get_page(username)
             self.log(f"[Warmup] {username} — прогрев по теме '{topic}'")
             page.goto("https://www.tiktok.com/foryou", timeout=30000)
             HumanBehavior.pause(2, 3)
@@ -151,6 +231,8 @@ class TikTokAutomation:
                 HumanBehavior.scroll(page, random.randint(1, 3))
                 HumanBehavior.move_mouse_random(page)
                 HumanBehavior.pause(4, 12)
+                if self._handle_captcha(username, page):
+                    return False
                 if random.random() < 0.25:
                     HumanBehavior.pause(8, 15)
                 if random.random() < 0.15:
@@ -181,19 +263,20 @@ class TikTokAutomation:
                 if random.random() < 0.08:
                     self.log(f"[Warmup] {username} — пауза в профиле")
                     HumanBehavior.pause(60, 180)
-            self._save_state(username, data_dir)
+            self._save_state(username)
             self.log(f"[Warmup] {username} — завершён")
             return True
         except Exception as e:
             self.log(f"[Warmup] Ошибка {username}: {e}")
             return False
 
-    def publish_video(self, username, video_path, caption, banner_path, data_dir):
+    # ---------- Публикация ----------
+    def publish_video(self, username, video_path, caption, banner_path=None):
         try:
             if not Path(video_path).exists():
                 self.log(f"[Publish] Видео не найдено: {video_path}")
                 return False
-            page = self._get_page(username, data_dir)
+            page = self._get_page(username)
             page.goto("https://www.tiktok.com/tiktokstudio/upload", timeout=30000)
             HumanBehavior.pause(2, 3)
 
@@ -212,22 +295,26 @@ class TikTokAutomation:
                 HumanBehavior.pause(1, 2)
                 self.log(f"[Publish] {username} — описание добавлено")
 
+            if self._handle_captcha(username, page):
+                return False
+
             post_btn = page.query_selector(S.POST_BUTTON)
             if not post_btn:
                 self.log(f"[Publish] {username} — кнопка публикации не найдена")
                 return False
             post_btn.click()
             HumanBehavior.pause(4, 8)
-            self._save_state(username, data_dir)
+            self._save_state(username)
             self.log(f"[Publish] {username} — опубликовано")
             return True
         except Exception as e:
             self.log(f"[Publish] Ошибка {username}: {e}")
             return False
 
-    def fetch_analytics(self, username, data_dir):
+    # ---------- Аналитика ----------
+    def fetch_analytics(self, username):
         try:
-            page = self._get_page(username, data_dir)
+            page = self._get_page(username)
             page.goto(f"https://www.tiktok.com/@{username.lstrip('@')}", timeout=30000)
             HumanBehavior.pause(2, 4)
             items = page.query_selector_all(S.PROFILE_VIDEO)
@@ -246,3 +333,54 @@ class TikTokAutomation:
         except Exception as e:
             self.log(f"[Analytics] Ошибка {username}: {e}")
             return []
+
+    # ---------- Теневой бан (без уведомлений) ----------
+    def check_shadowban(self, username):
+        try:
+            page = self._get_page(username)
+            page.goto(f"https://www.tiktok.com/@{username.lstrip('@')}", timeout=30000)
+            HumanBehavior.pause(2, 4)
+            videos = page.query_selector_all(S.PROFILE_VIDEO)
+            if len(videos) == 0:
+                self.log(f"[Shadowban] {username} — видео не видны, возможен теневой бан")
+                return True
+            return False
+        except Exception:
+            return False
+
+    # ---------- Смена профиля (ник, описание, аватар) ----------
+    def update_profile(self, username, nickname=None, bio=None, avatar_path=None):
+        try:
+            page = self._get_page(username)
+            page.goto("https://www.tiktok.com/setting", timeout=30000)
+            HumanBehavior.pause(2, 4)
+            self.log(f"[Profile] {username} — открыты настройки")
+            if nickname:
+                try:
+                    inp = page.query_selector('input[name="nickname"]')
+                    if inp:
+                        inp.fill(nickname)
+                        self.log(f"[Profile] {username} — ник изменён на {nickname}")
+                except Exception as e:
+                    self.log(f"[Profile] Ошибка смены ника: {e}")
+            if bio:
+                try:
+                    ta = page.query_selector('textarea[name="signature"]')
+                    if ta:
+                        ta.fill(bio)
+                        self.log(f"[Profile] {username} — описание изменено")
+                except Exception as e:
+                    self.log(f"[Profile] Ошибка смены описания: {e}")
+            if avatar_path and Path(avatar_path).exists():
+                try:
+                    inp = page.query_selector('input[type="file"]')
+                    if inp:
+                        inp.set_input_files(avatar_path)
+                        self.log(f"[Profile] {username} — аватарка загружена")
+                except Exception as e:
+                    self.log(f"[Profile] Ошибка смены аватарки: {e}")
+            self._save_state(username)
+            return True
+        except Exception as e:
+            self.log(f"[Profile] Ошибка {username}: {e}")
+            return False
