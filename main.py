@@ -3,7 +3,7 @@ import os
 import time
 import threading
 import tkinter as tk
-from tkinter import ttk, messagebox
+from tkinter import ttk, messagebox, filedialog
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -24,6 +24,7 @@ from core.video import VideoBuilder
 from core.trends import TrendParser
 from core.notify import Notifier
 from core.publisher import Publisher
+from core.banner import BannerManager
 
 try:
     from tray import TrayApp
@@ -41,7 +42,7 @@ class VortexApp:
         self.console = Console()
         self.accounts = AccountsManager()
         self.scheduler = Scheduler(self.accounts, self.log)
-        self.analytics = Analytics()
+        self.analytics = Analytics(self.log, DATA_DIR / "analytics")
         self.generator = Generator(self.log)
         self.chat = Chat()
         self.screen = ScreenGrid(40)
@@ -52,6 +53,7 @@ class VortexApp:
         self.publisher = Publisher(self.automation, self.accounts,
                                    self.scheduler, self.notifier,
                                    self.log, DATA_DIR / "queue")
+        self.banners = BannerManager(self.log, DATA_DIR / "banners")
 
         self.scheduler.register_publish_callback(self._on_publish_tick)
 
@@ -93,6 +95,7 @@ class VortexApp:
         self.root.after(200, self._start_background)
         self._tick_scheduler()
 
+    # ---------- ЛОГИ ----------
     def log(self, text):
         try:
             self.console.log(text)
@@ -107,6 +110,7 @@ class VortexApp:
         except Exception:
             pass
 
+    # ---------- СТИЛИ ----------
     def _setup_styles(self):
         style = ttk.Style()
         try:
@@ -136,6 +140,7 @@ class VortexApp:
                   background=[("selected", "#1a1a25")],
                   foreground=[("selected", "#ffffff")])
 
+    # ---------- ШАПКА ----------
     def _build_header(self):
         top = ttk.Frame(self.root)
         top.pack(fill="x", padx=20, pady=(16, 8))
@@ -148,6 +153,7 @@ class VortexApp:
         ttk.Button(right, text="Зайти как админ", style="Accent.TButton",
                    command=self._admin_login).pack(side="right", padx=4)
 
+    # ---------- ВКЛАДКИ ----------
     def _build_tabs(self):
         self.notebook = ttk.Notebook(self.root)
         self.notebook.pack(fill="both", expand=True, padx=20, pady=10)
@@ -166,6 +172,7 @@ class VortexApp:
         self._render_console_tab()
         self._render_screen_tab()
 
+    # ---------- АККАУНТЫ ----------
     def _render_accounts_tab(self):
         f = self.tabs["Аккаунты"]
         ttk.Label(f, text="Аккаунты", style="Title.TLabel").pack(anchor="w", pady=(0, 8))
@@ -175,20 +182,24 @@ class VortexApp:
         top.pack(fill="x", pady=(0, 8))
         ttk.Button(top, text="+ Добавить аккаунт", style="Accent.TButton",
                    command=self._add_account_dialog).pack(side="left")
+        ttk.Button(top, text="Баннер", style="Ghost.TButton",
+                   command=self._set_banner_dialog).pack(side="left", padx=6)
         ttk.Button(top, text="Запустить всё", style="Ghost.TButton",
                    command=self._start_all).pack(side="left", padx=6)
         ttk.Button(top, text="Пауза", style="Ghost.TButton",
                    command=self._pause_all).pack(side="left", padx=6)
 
-        cols = ("username", "topic", "status", "interval", "best_time")
+        cols = ("username", "topic", "status", "interval", "best_time", "banner")
         tree = ttk.Treeview(f, columns=cols, show="headings", height=14)
-        for c, t in zip(cols, ["Аккаунт", "Тема", "Статус", "Интервал", "Лучшее время"]):
+        headers = ["Аккаунт", "Тема", "Статус", "Интервал", "Лучшее время", "Баннер"]
+        for c, t in zip(cols, headers):
             tree.heading(c, text=t)
-            tree.column(c, width=200 if c == "topic" else 150, anchor="w")
+            tree.column(c, width=200 if c == "topic" else 140, anchor="w")
         tree.pack(fill="both", expand=True, pady=8)
         self.accounts_tree = tree
         self._refresh_accounts()
 
+    # ---------- ГЕНЕРАЦИЯ ----------
     def _render_generation_tab(self):
         f = self.tabs["Генерация"]
         ttk.Label(f, text="ИИ-генерация видео", style="Title.TLabel").pack(anchor="w", pady=(0, 8))
@@ -205,6 +216,7 @@ class VortexApp:
                                insertbackground="#8b5cf6", height=20, wrap="word")
         self.gen_log.pack(fill="both", expand=True, pady=(12, 0))
 
+    # ---------- ПУБЛИКАЦИЯ ----------
     def _render_publishing_tab(self):
         f = self.tabs["Публикация"]
         ttk.Label(f, text="Публикация и расписание", style="Title.TLabel").pack(anchor="w")
@@ -214,6 +226,7 @@ class VortexApp:
         self.publishing_list.pack(fill="both", expand=True)
         self._refresh_publishing()
 
+    # ---------- АНАЛИТИКА ----------
     def _render_analytics_tab(self):
         f = self.tabs["Аналитика"]
         ttk.Label(f, text="Аналитика", style="Title.TLabel").pack(anchor="w")
@@ -226,7 +239,11 @@ class VortexApp:
             tree.column(c, width=180, anchor="w")
         tree.pack(fill="both", expand=True)
         self.analytics_tree = tree
+        self.recommend_label = ttk.Label(f, text="", style="Dim.TLabel", wraplength=900)
+        self.recommend_label.pack(anchor="w", pady=(10, 0))
+        self._refresh_analytics()
 
+    # ---------- ЧАТ ----------
     def _render_chat_tab(self):
         f = self.tabs["Чат"]
         ttk.Label(f, text="Чат с ИИ", style="Title.TLabel").pack(anchor="w")
@@ -240,6 +257,7 @@ class VortexApp:
         ttk.Button(row, text="Отправить", style="Accent.TButton",
                    command=self._send_chat).pack(side="left")
 
+    # ---------- НАСТРОЙКИ ----------
     def _render_settings_tab(self):
         f = self.tabs["Настройки"]
         ttk.Label(f, text="Настройки", style="Title.TLabel").pack(anchor="w", pady=(0, 12))
@@ -253,6 +271,7 @@ class VortexApp:
         ttk.Label(f, text=f"Браузеров: {s.get('max_browsers')} × {s.get('tabs_per_browser')} вкладок", style="Dim.TLabel").pack(anchor="w")
         ttk.Button(f, text="Сохранить", style="Accent.TButton", command=self._save_settings).pack(anchor="w", pady=16)
 
+    # ---------- КОНСОЛЬ ----------
     def _render_console_tab(self):
         f = self.tabs["Консоль"]
         ttk.Label(f, text="Консоль и самовосстановление", style="Title.TLabel").pack(anchor="w")
@@ -260,6 +279,7 @@ class VortexApp:
         self.console_log = tk.Text(f, bg="#12121a", fg="#e8e6f2", bd=0, height=20, wrap="word")
         self.console_log.pack(fill="both", expand=True)
 
+    # ---------- ЭКРАН ----------
     def _render_screen_tab(self):
         f = self.tabs["Экран"]
         ttk.Label(f, text="Экран активности", style="Title.TLabel").pack(anchor="w")
@@ -281,6 +301,7 @@ class VortexApp:
         for c in range(8):
             grid.columnconfigure(c, weight=1)
 
+    # ---------- ДЕЙСТВИЯ ----------
     def _select_tab(self, name):
         try:
             self.notebook.select(self.tabs[name])
@@ -343,17 +364,41 @@ class VortexApp:
 
         ttk.Button(win, text="Сохранить", style="Accent.TButton", command=save).pack(pady=14)
 
+    def _set_banner_dialog(self):
+        sel = self.accounts_tree.selection()
+        if not sel:
+            messagebox.showinfo(APP_NAME, "Выбери аккаунт в списке.")
+            return
+        values = self.accounts_tree.item(sel[0], "values")
+        username = values[0] if values else None
+        if not username:
+            return
+        path = filedialog.askopenfilename(
+            title="Выбери баннер",
+            filetypes=[("Images", "*.png *.jpg *.jpeg *.webp"), ("All", "*.*")]
+        )
+        if not path:
+            return
+        saved = self.banners.set_banner(username, path)
+        if saved:
+            self.accounts.set_banner(username, saved)
+            self._refresh_accounts()
+            self.log(f"[Баннер] {username} — установлен")
+            messagebox.showinfo(APP_NAME, "Баннер установлен.")
+
     def _refresh_accounts(self):
         try:
             for row in self.accounts_tree.get_children():
                 self.accounts_tree.delete(row)
             for acc in self.accounts.list():
+                banner_flag = "✓" if acc.get("banner") else "—"
                 self.accounts_tree.insert("", "end", values=(
                     acc.get("username", "—"),
                     acc.get("topic", "—"),
                     acc.get("status", "—"),
                     f"{acc.get('interval', 3)}/день",
                     acc.get("best_time", "авто"),
+                    banner_flag,
                 ))
         except Exception:
             pass
@@ -365,6 +410,23 @@ class VortexApp:
             for acc in self.accounts.list():
                 ttk.Label(self.publishing_list,
                           text=f"• {acc.get('username', '—')} — {acc.get('interval', 3)}/день").pack(anchor="w")
+        except Exception:
+            pass
+
+    def _refresh_analytics(self):
+        try:
+            for row in self.analytics_tree.get_children():
+                self.analytics_tree.delete(row)
+            for v in self.analytics.list():
+                self.analytics_tree.insert("", "end", values=(
+                    v.get("video", "—"),
+                    v.get("views", 0),
+                    v.get("likes", 0),
+                    v.get("comments", 0),
+                    v.get("reposts", 0),
+                ))
+            recs = self.analytics.recommendations()
+            self.recommend_label.config(text="  ".join(recs))
         except Exception:
             pass
 
@@ -392,10 +454,6 @@ class VortexApp:
         self.log("[Пауза] Активность остановлена")
 
     def _on_publish_tick(self, when):
-        """
-        Вызывается из планировщика, когда наступает лучшее окно.
-        Публикует по одному видео на каждый активный аккаунт.
-        """
         self.log(f"[Публикация] Тик в {when.strftime('%H:%M')}")
         try:
             threading.Thread(
