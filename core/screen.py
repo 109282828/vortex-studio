@@ -1,4 +1,6 @@
 class ScreenGrid:
+    """Сетка до 40 окон + открытие окна на весь экран по клику."""
+
     def __init__(self, max_windows=40):
         self.max_windows = max_windows
         self.windows = []
