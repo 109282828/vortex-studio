@@ -22,6 +22,8 @@ from core.screen import ScreenGrid
 from core.automation import TikTokAutomation
 from core.video import VideoBuilder
 from core.trends import TrendParser
+from core.notify import Notifier
+from core.publisher import Publisher
 
 try:
     from tray import TrayApp
@@ -46,6 +48,12 @@ class VortexApp:
         self.automation = TikTokAutomation(self.log, headless=False)
         self.video_builder = VideoBuilder(self.log, DATA_DIR / "videos")
         self.trend_parser = TrendParser(self.log)
+        self.notifier = Notifier(self.log, enabled=self.cfg["settings"].get("notifications", True))
+        self.publisher = Publisher(self.automation, self.accounts,
+                                   self.scheduler, self.notifier,
+                                   self.log, DATA_DIR / "queue")
+
+        self.scheduler.register_publish_callback(self._on_publish_tick)
 
         if not ICON_FILE.exists():
             try:
@@ -383,6 +391,21 @@ class VortexApp:
         self.automation.stop()
         self.log("[Пауза] Активность остановлена")
 
+    def _on_publish_tick(self, when):
+        """
+        Вызывается из планировщика, когда наступает лучшее окно.
+        Публикует по одному видео на каждый активный аккаунт.
+        """
+        self.log(f"[Публикация] Тик в {when.strftime('%H:%M')}")
+        try:
+            threading.Thread(
+                target=self.publisher.process_tick,
+                args=(DATA_DIR,),
+                daemon=True
+            ).start()
+        except Exception as e:
+            self.log(f"[Публикация] Ошибка: {e}")
+
     def _generate_video(self):
         topic = self.topic_entry.get().strip()
         if not topic:
@@ -415,10 +438,17 @@ class VortexApp:
 
             video_path = self.video_builder.build(topic, plan, banner_path=banner)
             if video_path:
+                caption = f"{topic} " + " ".join(plan.get("hashtags", [])[:5])
+                if accs:
+                    self.publisher.enqueue(accs[0]["username"], video_path, caption, banner)
                 self.root.after(0, lambda: self.gen_log.insert(
                     "end", f"[Готово] Видео: {video_path}\n"))
                 self.root.after(0, lambda: self.gen_log.see("end"))
                 self.log(f"[Видео] Создано: {video_path}")
+                try:
+                    self.notifier.notify("VORTEX Studio", "Видео готово к публикации")
+                except Exception:
+                    pass
             else:
                 self.root.after(0, lambda: self.gen_log.insert(
                     "end", "[Ошибка] Видео не собрано\n"))
