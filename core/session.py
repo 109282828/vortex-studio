@@ -4,8 +4,6 @@ from pathlib import Path
 
 
 class SessionStore:
-    """Хранит сессии аккаунтов (когда стартовала, когда обновлялась)."""
-
     def __init__(self, data_dir=None):
         self.dir = Path(data_dir or "data")
         self.dir.mkdir(parents=True, exist_ok=True)
@@ -31,16 +29,16 @@ class SessionStore:
             pass
 
     def start(self, username):
-        self.data[username] = {
-            "started": datetime.now().isoformat(timespec="seconds"),
-            "last_seen": datetime.now().isoformat(timespec="seconds"),
-        }
+        now = datetime.now().isoformat(timespec="seconds")
+        self.data[username] = {"started": now, "last_seen": now}
         self._save()
 
     def touch(self, username):
         if username in self.data:
             self.data[username]["last_seen"] = datetime.now().isoformat(timespec="seconds")
             self._save()
+        else:
+            self.start(username)
 
     def duration(self, username):
         info = self.data.get(username)
