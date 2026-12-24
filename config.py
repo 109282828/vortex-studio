@@ -20,8 +20,6 @@ DEFAULT_CONFIG = {
         "vpn_app": "Hiddify",
         "pause_start": "23:00",
         "pause_end": "03:00",
-        "max_browsers": 15,
-        "tabs_per_browser": 5,
         "notifications": True,
         "theme": "dark",
         "max_accounts": 100,
@@ -44,11 +42,10 @@ def load_config():
                 data = json.load(f)
             cfg = DEFAULT_CONFIG.copy()
             cfg.update(data)
-            # слить settings
-            merged_settings = DEFAULT_CONFIG["settings"].copy()
+            merged = DEFAULT_CONFIG["settings"].copy()
             if isinstance(data.get("settings"), dict):
-                merged_settings.update(data["settings"])
-            cfg["settings"] = merged_settings
+                merged.update(data["settings"])
+            cfg["settings"] = merged
             return cfg
         except Exception:
             pass
