@@ -71,7 +71,14 @@ class TikTokAutomation:
             return True
         try:
             self.pw = sync_playwright().start()
-            self.browser = self.pw.chromium.launch(headless=self.headless)
+            self.browser = self.pw.chromium.launch(
+                headless=self.headless,
+                args=[
+                    "--disable-blink-features=AutomationControlled",
+                    "--disable-features=IsolateOrigins,site-per-process",
+                    "--no-sandbox",
+                ],
+            )
             self.running = True
             self.log("[Automation] Браузер запущен")
             return True
@@ -99,17 +106,20 @@ class TikTokAutomation:
     def _get_context(self, username):
         if username in self.contexts:
             return self.contexts[username]
+        from core.stealth import random_fingerprint, apply_stealth
+        fp = random_fingerprint()
         user_dir = self._profile_dir(username)
         user_dir.mkdir(parents=True, exist_ok=True)
         state_file = user_dir / "state.json"
         ctx = self.browser.new_context(
-            viewport={"width": 1280, "height": 800},
-            user_agent=("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                        "AppleWebKit/537.36 (KHTML, like Gecko) "
-                        "Chrome/124.0.0.0 Safari/537.36"),
-            locale="ru-RU",
+            viewport=fp["viewport"],
+            user_agent=fp["user_agent"],
+            locale=fp["locale"],
+            timezone_id=fp["timezone_id"],
             storage_state=str(state_file) if state_file.exists() else None,
+            permissions=[],
         )
+        apply_stealth(ctx)
         self.contexts[username] = ctx
         return ctx
 
@@ -132,12 +142,16 @@ class TikTokAutomation:
     # ---------- Капча ----------
     def _has_captcha(self, page):
         try:
-            if page.query_selector(S.CAPTCHA_IFRAME):
-                return True
-            if page.query_selector('div[class*="captcha"]'):
-                return True
-            return False
+            from core.stealth import has_captcha
+            return has_captcha(page)
         except Exception:
+            try:
+                if page.query_selector(S.CAPTCHA_IFRAME):
+                    return True
+                if page.query_selector('div[class*="captcha"]'):
+                    return True
+            except Exception:
+                pass
             return False
 
     def _handle_captcha(self, username, page, wait_seconds=120):
