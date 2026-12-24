@@ -1,16 +1,9 @@
-import os
-import threading
-import time
+import json
 from datetime import datetime
 from pathlib import Path
 
 
 class Publisher:
-    """
-    Связывает генерацию и автоматическую публикацию.
-    Хранит очередь видео на публикацию по аккаунтам.
-    """
-
     def __init__(self, automation, accounts_manager, scheduler,
                  notifier, log_cb=None, queue_dir=None):
         self.automation = automation
@@ -20,7 +13,26 @@ class Publisher:
         self.log = log_cb or (lambda m: None)
         self.queue_dir = Path(queue_dir or "data/queue")
         self.queue_dir.mkdir(parents=True, exist_ok=True)
-        self.queue = []  # [{"username":..., "video":..., "caption":..., "banner":...}]
+        self.queue_file = self.queue_dir / "queue.json"
+        self.queue = self._load()
+
+    def _load(self):
+        if self.queue_file.exists():
+            try:
+                with open(self.queue_file, "r", encoding="utf-8") as f:
+                    return json.load(f)
+            except Exception:
+                return []
+        return []
+
+    def _save(self):
+        try:
+            tmp = self.queue_file.with_suffix(".tmp")
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(self.queue, f, ensure_ascii=False, indent=2)
+            tmp.replace(self.queue_file)
+        except Exception as e:
+            self.log(f"[Publisher] Ошибка сохранения очереди: {e}")
 
     def enqueue(self, username, video_path, caption, banner_path=None):
         item = {
@@ -31,6 +43,7 @@ class Publisher:
             "added": datetime.now().isoformat(timespec="seconds"),
         }
         self.queue.append(item)
+        self._save()
         self.log(f"[Publisher] В очередь: {username} → {Path(video_path).name}")
         return item
 
@@ -41,7 +54,6 @@ class Publisher:
         return None
 
     def publish_next(self, username, data_dir):
-        """Публикует одно следующее видео для аккаунта."""
         item = self._next_for(username)
         if not item:
             self.log(f"[Publisher] Нет видео в очереди для {username}")
@@ -49,6 +61,7 @@ class Publisher:
         video = item["video"]
         if not Path(video).exists():
             self.log(f"[Publisher] Файл не найден: {video}")
+            self._save()
             return False
         ok = self.automation.publish_video(
             username, video, item["caption"], item["banner"], data_dir
@@ -56,21 +69,16 @@ class Publisher:
         if ok:
             self.log(f"[Publisher] Опубликовано: {username} — {Path(video).name}")
             try:
-                self.notifier.notify("VORTEX Studio",
-                                     f"Видео опубликовано: {username}")
+                self.notifier.notify("VORTEX Studio", f"Видео опубликовано: {username}")
             except Exception:
                 pass
         else:
             self.log(f"[Publisher] Не удалось опубликовать: {username}")
-            # Возвращаем в очередь (в конец)
             self.queue.append(item)
+        self._save()
         return ok
 
     def process_tick(self, data_dir):
-        """
-        Вызывается из планировщика при наступлении лучшего времени.
-        Публикует по одному видео на каждый активный аккаунт.
-        """
         for acc in self.accounts.list():
             uname = acc.get("username")
             if not uname:
