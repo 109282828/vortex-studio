@@ -21,6 +21,7 @@ from core.console import Console
 from core.screen import ScreenGrid
 from core.automation import TikTokAutomation
 from core.video import VideoBuilder
+from core.trends import TrendParser
 
 try:
     from tray import TrayApp
@@ -44,6 +45,7 @@ class VortexApp:
         self.screen = ScreenGrid(40)
         self.automation = TikTokAutomation(self.log, headless=False)
         self.video_builder = VideoBuilder(self.log, DATA_DIR / "videos")
+        self.trend_parser = TrendParser(self.log)
 
         if not ICON_FILE.exists():
             try:
@@ -182,7 +184,7 @@ class VortexApp:
     def _render_generation_tab(self):
         f = self.tabs["Генерация"]
         ttk.Label(f, text="ИИ-генерация видео", style="Title.TLabel").pack(anchor="w", pady=(0, 8))
-        ttk.Label(f, text="Введи тему — ИИ проанализирует 1000+ актуальных видео и соберёт ролик.",
+        ttk.Label(f, text="Введи тему — ИИ проанализирует актуальные видео TikTok и соберёт ролик.",
                   style="Dim.TLabel").pack(anchor="w", pady=(0, 12))
         row = ttk.Frame(f)
         row.pack(fill="x")
@@ -394,10 +396,16 @@ class VortexApp:
             self.root.after(0, lambda: self.gen_log.see("end"))
 
         def run():
-            info = self.generator.analyze_topic(topic, progress_cb=progress)
-            plan = self.generator.build_video_plan(topic, info["best_duration"])
+            self.trend_parser.start(headless=True)
+            info = self.generator.analyze_topic(topic, progress_cb=progress,
+                                                trend_parser=self.trend_parser)
+            self.trend_parser.stop()
+            hashtags = info.get("top_hashtags") or ["#fyp"]
+            plan = self.generator.build_video_plan(
+                topic, info.get("best_duration", 15) or 15, hashtags=hashtags
+            )
             self.root.after(0, lambda: self.gen_log.insert(
-                "end", f"[План] {plan['duration']}с, сцен: {len(plan['scenes'])}\n"))
+                "end", f"[План] {plan['duration']}с, хэштеги: {' '.join(plan['hashtags'][:5])}\n"))
             self.root.after(0, lambda: self.gen_log.see("end"))
 
             accs = self.accounts.list()
