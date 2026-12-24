@@ -1,7 +1,5 @@
-import time
 import random
 import urllib.parse
-from pathlib import Path
 
 try:
     from playwright.sync_api import sync_playwright
@@ -13,12 +11,11 @@ from core import selectors as S
 
 
 class TrendParser:
-    """Парсит тренды TikTok: поиск, звуки, конкуренты, лидерство."""
-
     def __init__(self, log_cb=None):
         self.log = log_cb or (lambda m: None)
         self.pw = None
         self.browser = None
+        self._cache = {}
 
     def start(self, headless=True):
         if not PLAYWRIGHT_OK:
@@ -34,14 +31,13 @@ class TrendParser:
 
     def stop(self):
         try:
-            if self.browser:
-                self.browser.close()
-            if self.pw:
-                self.pw.stop()
+            if self.browser: self.browser.close()
+            if self.pw: self.pw.stop()
         except Exception:
             pass
+        self.browser = None
+        self.pw = None
 
-    # ---------- Карточка ----------
     def _parse_card(self, card):
         try:
             likes = card.query_selector(S.CARD_LIKE)
@@ -61,115 +57,92 @@ class TrendParser:
         except Exception:
             return None
 
-    # ---------- Поиск по теме ----------
-    def parse_topic(self, topic: str, limit: int = 30, progress_cb=None):
+    def _num(self, s):
+        if not s: return 0
+        s = s.lower().replace(",", "").replace(" ", "")
+        mult = 1
+        if "k" in s: mult = 1000
+        elif "m" in s: mult = 1000000
+        n = "".join(c for c in s if c.isdigit())
+        try:
+            return int(float(n) * mult)
+        except Exception:
+            return 0
+
+    def parse_topic(self, topic, limit=30, progress_cb=None):
+        key = f"{topic}:{limit}"
+        if key in self._cache:
+            self.log(f"[Trends] Кеш: '{topic}'")
+            return self._cache[key]
+
         if not self.browser:
             if not self.start(headless=True):
                 return []
         results = []
         try:
             ctx = self.browser.new_context(
-                locale="ru-RU",
-                viewport={"width": 1280, "height": 900},
+                locale="ru-RU", viewport={"width": 1280, "height": 900},
                 user_agent=("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
                             "AppleWebKit/537.36 (KHTML, like Gecko) "
-                            "Chrome/124.0.0.0 Safari/537.36"),
+                            "Chrome/124.0.0.0 Safari/537.36")
             )
             page = ctx.new_page()
-            url = "https://www.tiktok.com/search?q=" + urllib.parse.quote(topic)
-            page.goto(url, timeout=30000)
+            page.goto("https://www.tiktok.com/search?q=" + urllib.parse.quote(topic), timeout=30000)
             page.wait_for_timeout(2500)
 
             for _ in range(8):
                 cards = page.query_selector_all(S.SEARCH_RESULT_VIDEO)
                 for c in cards:
-                    if len(results) >= limit:
-                        break
+                    if len(results) >= limit: break
                     item = self._parse_card(c)
-                    if item and item.get("url"):
-                        results.append(item)
-                if len(results) >= limit:
-                    break
-                if progress_cb:
-                    progress_cb(min(100, int(len(results) / limit * 100)))
+                    if item and item.get("url"): results.append(item)
+                if len(results) >= limit: break
+                if progress_cb: progress_cb(min(100, int(len(results) / limit * 100)))
                 page.mouse.wheel(0, 1400)
                 page.wait_for_timeout(random.randint(1500, 2600))
 
             ctx.close()
+            self._cache[key] = results
             self.log(f"[Trends] Собрано {len(results)} видео по теме '{topic}'")
             return results
         except Exception as e:
             self.log(f"[Trends] Ошибка парсинга: {e}")
             return results
 
-    # ---------- Анализ темы ----------
-    def analyze(self, topic: str, limit: int = 30, progress_cb=None):
+    def analyze(self, topic, limit=30, progress_cb=None):
         videos = self.parse_topic(topic, limit=limit, progress_cb=progress_cb)
-        hashtags = {}
-        authors = {}
-        total_likes = 0
+        hashtags, authors, total_likes = {}, {}, 0
         for v in videos:
-            desc = v.get("desc", "")
-            for word in desc.split():
-                if word.startswith("#"):
-                    hashtags[word.lower()] = hashtags.get(word.lower(), 0) + 1
-            a = v.get("author", "")
-            if a:
-                authors[a] = authors.get(a, 0) + 1
-            try:
-                lk = v.get("likes", "0").replace("K", "000").replace("M", "000000")
-                lk = int("".join(ch for ch in lk if ch.isdigit()) or 0)
-                total_likes += lk
-            except Exception:
-                pass
-
-        top_hashtags = sorted(hashtags.items(), key=lambda x: -x[1])[:10]
+            for w in v.get("desc", "").split():
+                if w.startswith("#"): hashtags[w.lower()] = hashtags.get(w.lower(), 0) + 1
+            if v.get("author"): authors[v["author"]] = authors.get(v["author"], 0) + 1
+            total_likes += self._num(v.get("likes", "0"))
+        top_tags = sorted(hashtags.items(), key=lambda x: -x[1])[:10]
         top_authors = sorted(authors.items(), key=lambda x: -x[1])[:10]
-
         return {
             "topic": topic,
             "videos_analyzed": len(videos),
             "avg_likes": int(total_likes / len(videos)) if videos else 0,
-            "top_hashtags": [h for h, _ in top_hashtags],
+            "top_hashtags": [h for h, _ in top_tags],
             "top_authors": [a for a, _ in top_authors],
             "raw": videos,
         }
 
-    # ---------- Конкуренты (сам находит по теме) ----------
-    def find_competitors(self, topic: str, limit: int = 5):
-        data = self.analyze(topic, limit=30)
-        authors = data.get("top_authors") or []
-        return authors[:limit]
+    def find_competitors(self, topic, limit=5):
+        return (self.analyze(topic).get("top_authors") or [])[:limit]
 
-    # ---------- Лидерство (кто больше лайков) ----------
-    def leaderboard(self, topic: str, limit: int = 10):
-        data = self.analyze(topic, limit=30)
-        raw = data.get("raw") or []
-        board = []
-        for v in raw:
-            try:
-                lk = v.get("likes", "0").replace("K", "000").replace("M", "000000")
-                lk = int("".join(ch for ch in lk if ch.isdigit()) or 0)
-            except Exception:
-                lk = 0
-            board.append({
-                "author": v.get("author", ""),
-                "likes": lk,
-                "desc": v.get("desc", "")[:80],
-                "url": v.get("url", ""),
-            })
+    def leaderboard(self, topic, limit=10):
+        raw = self.analyze(topic).get("raw") or []
+        board = [{"author": v.get("author", ""), "likes": self._num(v.get("likes", "0")),
+                  "desc": v.get("desc", "")[:80], "url": v.get("url", "")} for v in raw]
         board.sort(key=lambda x: -x["likes"])
         return board[:limit]
 
-    # ---------- Звуки (тренды аудио) ----------
-    def trending_sounds(self, topic: str, limit: int = 10):
-        data = self.analyze(topic, limit=30)
-        raw = data.get("raw") or []
+    def trending_sounds(self, topic, limit=10):
+        raw = self.analyze(topic).get("raw") or []
         sounds = {}
         for v in raw:
-            desc = v.get("desc", "")
-            for word in desc.split():
-                if word.startswith("#") and ("sound" in word.lower() or "звук" in word.lower()):
-                    sounds[word.lower()] = sounds.get(word.lower(), 0) + 1
-        top = sorted(sounds.items(), key=lambda x: -x[1])[:limit]
-        return [s for s, _ in top]
+            for w in v.get("desc", "").split():
+                if w.startswith("#") and ("sound" in w.lower() or "звук" in w.lower()):
+                    sounds[w.lower()] = sounds.get(w.lower(), 0) + 1
+        return [s for s, _ in sorted(sounds.items(), key=lambda x: -x[1])[:limit]]
