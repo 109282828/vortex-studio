@@ -7,3 +7,6 @@ moviepy==1.0.3
 imageio-ffmpeg==0.5.1
 numpy==1.26.4
 psutil==6.0.0
+requests==2.32.3
+plyer==2.1.0
+yt-dlp==2024.12.13
