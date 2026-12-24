@@ -20,25 +20,17 @@ class AccountsManager:
 
     def add(self, username, topic, language, interval,
             nickname="", bio="", avatar="", email="", password=""):
-        if len(self._accounts()) >= 100:
+        limit = self.cfg.get("settings", {}).get("max_accounts", 100)
+        if len(self._accounts()) >= limit:
             return None
         acc = {
-            "username": username,
-            "nickname": nickname or username,
-            "bio": bio,
-            "avatar": avatar,
-            "email": email,
-            "password": password,
-            "topic": topic or "—",
-            "language": language or "Русский",
-            "interval": interval or 3,
-            "best_time": "авто",
-            "banner": "",
-            "status": "ожидание",
-            "profile_applied": False,
+            "username": username, "nickname": nickname or username,
+            "bio": bio, "avatar": avatar, "email": email, "password": password,
+            "topic": topic or "—", "language": language or "Русский",
+            "interval": interval or 3, "best_time": "авто", "banner": "",
+            "status": "ожидание", "profile_applied": False,
             "session_started": datetime.datetime.now().isoformat(timespec="seconds"),
-            "notes": "",
-            "created": datetime.datetime.now().isoformat(timespec="seconds"),
+            "notes": "", "created": datetime.datetime.now().isoformat(timespec="seconds"),
         }
         self._accounts().append(acc)
         save_config(self.cfg)
