@@ -4,17 +4,14 @@ import tkinter as tk
 from tkinter import ttk, messagebox
 from pathlib import Path
 
-# Импорт модулей проекта
 sys.path.insert(0, str(Path(__file__).parent))
 
 from config import load_config, save_config, ICON_FILE, APP_NAME, ensure_dirs
 from icon_gen import generate_icon
 from vpn_hook import ensure_vpn
-from tray import TrayApp
 
-# Опционально pystray
 try:
-    from PIL import Image
+    from tray import TrayApp
     HAS_TRAY = True
 except Exception:
     HAS_TRAY = False
@@ -26,16 +23,17 @@ class VortexApp:
         self.cfg = load_config()
         ensure_dirs()
 
-        # Иконка кодом
         if not ICON_FILE.exists():
-            generate_icon(ICON_FILE)
+            try:
+                generate_icon(ICON_FILE)
+            except Exception:
+                pass
 
         self.root.title(APP_NAME)
         self.root.geometry("1200x760")
         self.root.minsize(1000, 650)
         self.root.configure(bg="#0a0a10")
 
-        # Иконка окна
         try:
             from PIL import Image, ImageTk
             img = Image.open(ICON_FILE)
@@ -48,19 +46,18 @@ class VortexApp:
         self._build_header()
         self._build_tabs()
 
-        # VPN
         if self.cfg["settings"].get("auto_vpn"):
-            self.root.after(1000, self._check_vpn)
+            self.root.after(1200, self._check_vpn)
 
-        # Трей
         self.tray = None
         if HAS_TRAY:
-            self.tray = TrayApp(ICON_FILE, self.show_window, self.quit_app)
-            self.tray.run()
+            try:
+                self.tray = TrayApp(ICON_FILE, self.show_window, self.quit_app)
+                self.tray.run()
+            except Exception:
+                self.tray = None
 
         self.root.protocol("WM_DELETE_WINDOW", self.hide_to_tray)
-
-        # Вкладки-заглушки
         self.root.after(200, self._start_placeholder_tasks)
 
     def _setup_styles(self):
@@ -125,14 +122,14 @@ class VortexApp:
     def _render_accounts_tab(self):
         f = self.tabs["Аккаунты"]
         ttk.Label(f, text="Аккаунты", style="Title.TLabel").pack(anchor="w", pady=(0, 8))
-        ttk.Label(f, text="До 75 активных сессий (15 браузеров × 5 вкладок). Больше — в очереди.", style="Dim.TLabel").pack(anchor="w", pady=(0, 12))
+        ttk.Label(f, text="До 75 активных сессий (15 браузеров × 5 вкладок). Больше — в очереди.",
+                  style="Dim.TLabel").pack(anchor="w", pady=(0, 12))
         top = ttk.Frame(f)
         top.pack(fill="x", pady=(0, 8))
         ttk.Button(top, text="+ Добавить аккаунт", style="Accent.TButton",
                    command=self._add_account_dialog).pack(side="left")
         ttk.Button(top, text="Запустить всё", style="Ghost.TButton").pack(side="left", padx=6)
         ttk.Button(top, text="Пауза", style="Ghost.TButton").pack(side="left", padx=6)
-
         cols = ("username", "topic", "status", "interval", "best_time")
         tree = ttk.Treeview(f, columns=cols, show="headings", height=14)
         for c, t in zip(cols, ["Аккаунт", "Тема", "Статус", "Интервал", "Лучшее время"]):
@@ -145,7 +142,8 @@ class VortexApp:
     def _render_generation_tab(self):
         f = self.tabs["Генерация"]
         ttk.Label(f, text="ИИ-генерация видео", style="Title.TLabel").pack(anchor="w", pady=(0, 8))
-        ttk.Label(f, text="Введи тему — ИИ проанализирует 1000+ актуальных видео и соберёт ролик.", style="Dim.TLabel").pack(anchor="w", pady=(0, 12))
+        ttk.Label(f, text="Введи тему — ИИ проанализирует 1000+ актуальных видео и соберёт ролик.",
+                  style="Dim.TLabel").pack(anchor="w", pady=(0, 12))
         row = ttk.Frame(f)
         row.pack(fill="x")
         ttk.Label(row, text="Тема:", style="TLabel").pack(side="left")
@@ -160,14 +158,16 @@ class VortexApp:
     def _render_publishing_tab(self):
         f = self.tabs["Публикация"]
         ttk.Label(f, text="Публикация и расписание", style="Title.TLabel").pack(anchor="w")
-        ttk.Label(f, text="3–4 видео в день, лучшее время подбирает ИИ. Пауза 23:00–03:00 по МСК.", style="Dim.TLabel").pack(anchor="w", pady=(6, 12))
+        ttk.Label(f, text="3–4 видео в день, лучшее время подбирает ИИ. Пауза 23:00–03:00 по МСК.",
+                  style="Dim.TLabel").pack(anchor="w", pady=(6, 12))
         for acc in self.cfg["accounts"]:
             ttk.Label(f, text=f"• {acc.get('username', '—')} — {acc.get('interval', 3)}/день").pack(anchor="w")
 
     def _render_analytics_tab(self):
         f = self.tabs["Аналитика"]
         ttk.Label(f, text="Аналитика", style="Title.TLabel").pack(anchor="w")
-        ttk.Label(f, text="Просмотры · лайки · комментарии · репосты · удержание", style="Dim.TLabel").pack(anchor="w", pady=(6, 12))
+        ttk.Label(f, text="Просмотры · лайки · комментарии · репосты · удержание",
+                  style="Dim.TLabel").pack(anchor="w", pady=(6, 12))
         cols = ("video", "views", "likes", "comments", "reposts")
         tree = ttk.Treeview(f, columns=cols, show="headings", height=14)
         for c, t in zip(cols, ["Видео", "Просмотры", "Лайки", "Комментарии", "Репосты"]):
@@ -228,7 +228,6 @@ class VortexApp:
         for c in range(8):
             grid.columnconfigure(c, weight=1)
 
-    # ---------- Действия ----------
     def _select_tab(self, name):
         try:
             self.notebook.select(self.tabs[name])
@@ -295,6 +294,7 @@ class VortexApp:
             if not uname:
                 messagebox.showerror(APP_NAME, "Введите логин.")
                 return
+            import datetime
             acc = {
                 "username": uname,
                 "topic": topic.get().strip() or "—",
@@ -303,7 +303,7 @@ class VortexApp:
                 "best_time": "авто",
                 "banner": "",
                 "status": "прогрев 24ч",
-                "created": __import__("datetime").datetime.now().isoformat(timespec="seconds"),
+                "created": datetime.datetime.now().isoformat(timespec="seconds"),
             }
             self.cfg["accounts"].append(acc)
             save_config(self.cfg)
@@ -336,8 +336,8 @@ class VortexApp:
         self.gen_log.insert("end", f"\n[Генерация] Тема: {topic}\n")
         self.gen_log.insert("end", "[Анализ] Ищу актуальные видео по теме...\n")
         self.gen_log.see("end")
-        # Заглушка — реальный пайплайн подключим в следующих частях
         self.root.after(1200, lambda: self._gen_step(topic, 1))
+
     def _gen_step(self, topic, step):
         if step <= 3:
             self.gen_log.insert("end", f"[Анализ] Просмотрено {step * 350} видео...\n")
