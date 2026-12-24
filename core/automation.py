@@ -334,7 +334,7 @@ class TikTokAutomation:
             self.log(f"[Analytics] Ошибка {username}: {e}")
             return []
 
-    # ---------- Теневой бан (без уведомлений) ----------
+    # ---------- Теневой бан ----------
     def check_shadowban(self, username):
         try:
             page = self._get_page(username)
@@ -348,13 +348,14 @@ class TikTokAutomation:
         except Exception:
             return False
 
-    # ---------- Смена профиля (ник, описание, аватар) ----------
+    # ---------- Смена профиля ----------
     def update_profile(self, username, nickname=None, bio=None, avatar_path=None):
         try:
             page = self._get_page(username)
             page.goto("https://www.tiktok.com/setting", timeout=30000)
             HumanBehavior.pause(2, 4)
             self.log(f"[Profile] {username} — открыты настройки")
+
             if nickname:
                 try:
                     inp = page.query_selector('input[name="nickname"]')
@@ -363,6 +364,7 @@ class TikTokAutomation:
                         self.log(f"[Profile] {username} — ник изменён на {nickname}")
                 except Exception as e:
                     self.log(f"[Profile] Ошибка смены ника: {e}")
+
             if bio:
                 try:
                     ta = page.query_selector('textarea[name="signature"]')
@@ -371,6 +373,7 @@ class TikTokAutomation:
                         self.log(f"[Profile] {username} — описание изменено")
                 except Exception as e:
                     self.log(f"[Profile] Ошибка смены описания: {e}")
+
             if avatar_path and Path(avatar_path).exists():
                 try:
                     inp = page.query_selector('input[type="file"]')
@@ -379,6 +382,7 @@ class TikTokAutomation:
                         self.log(f"[Profile] {username} — аватарка загружена")
                 except Exception as e:
                     self.log(f"[Profile] Ошибка смены аватарки: {e}")
+
             self._save_state(username)
             return True
         except Exception as e:
