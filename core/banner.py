@@ -4,8 +4,6 @@ from datetime import datetime
 
 
 class BannerManager:
-    """Управляет баннерами для аккаунтов."""
-
     def __init__(self, log_cb=None, data_dir=None):
         self.log = log_cb or (lambda m: None)
         self.data_dir = Path(data_dir or "data/banners")
@@ -18,7 +16,8 @@ class BannerManager:
             return None
         try:
             ext = src.suffix.lower() or ".png"
-            dest = self.data_dir / f"{account_username.replace('@', '').replace(' ', '_')}_{int(datetime.now().timestamp())}{ext}"
+            safe = account_username.replace('@', '').replace(' ', '_')
+            dest = self.data_dir / f"{safe}_{int(datetime.now().timestamp())}{ext}"
             shutil.copyfile(src, dest)
             self.log(f"[Banner] Баннер сохранён: {dest}")
             return str(dest)
