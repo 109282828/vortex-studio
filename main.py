@@ -20,7 +20,6 @@ from core.session import SessionStore
 from core.binding import BindingView
 from core.bind_dialog import BindingDialog
 from core.account_dialog import AccountDialog
-from core.top_buttons import TopButtons
 from core.profile import ProfileEditor
 from core.analytics import Analytics
 from core.generator import Generator
@@ -38,6 +37,15 @@ from core.trading_ai import TradingAI
 from core.report import ReportDialog
 
 try:
+    from core.help import HelpDialog
+except Exception:
+    HelpDialog = None
+try:
+    from core.selfcheck import SelfCheckDialog
+except Exception:
+    SelfCheckDialog = None
+
+try:
     from tray import TrayApp
     HAS_TRAY = True
 except Exception:
@@ -50,6 +58,7 @@ class VortexApp:
         self.cfg = load_config()
         ensure_dirs()
 
+        # --- модули ---
         self.console = Console()
         self.accounts = AccountsManager()
         self.trading_accounts = TradingAccountsManager()
@@ -92,7 +101,7 @@ class VortexApp:
                 pass
 
         self.root.title(APP_NAME)
-        self.root.geometry("1320x840")
+        self.root.geometry("1340x860")
         self.root.minsize(1100, 700)
         self.root.configure(bg="#0a0a10")
 
@@ -182,8 +191,6 @@ class VortexApp:
         style.map("TNotebook.Tab",
                   background=[("selected", "#1a1a25")],
                   foreground=[("selected", "#ffffff")])
-        style.configure("TEntry", fieldbackground=card, foreground=fg)
-        style.configure("TCombobox", fieldbackground=card, foreground=fg)
 
     # ---------- ШАПКА ----------
     def _build_header(self):
@@ -202,8 +209,11 @@ class VortexApp:
                    command=self._admin_login).pack(side="right", padx=4)
         ttk.Button(right, text="Настройки", style="Ghost.TButton",
                    command=lambda: self._select_tab("Настройки")).pack(side="right", padx=4)
+        ttk.Button(right, text="🛡 Проверка", style="Ghost.TButton",
+                   command=self._open_selfcheck).pack(side="right", padx=4)
+        ttk.Button(right, text="❓ Помощь", style="Ghost.TButton",
+                   command=self._open_help).pack(side="right", padx=4)
 
-        # Панель управления — свои кнопки, привязанные к контроллеру и окнам
         bar = ttk.Frame(self.root)
         bar.pack(fill="x", padx=20, pady=(0, 6))
         ttk.Button(bar, text="▶ Старт", style="Accent.TButton",
@@ -246,7 +256,7 @@ class VortexApp:
     def _render_accounts_tab(self):
         f = self.tabs["Аккаунты"]
         ttk.Label(f, text="Аккаунты TikTok", style="Title.TLabel").pack(anchor="w", pady=(0, 8))
-        ttk.Label(f, text="До 30 аккаунтов. У каждого своя тема, баннер, интервал и время.",
+        ttk.Label(f, text="До 30 аккаунтов. У каждого своя тема, баннер, интервал, время.",
                   style="Dim.TLabel").pack(anchor="w", pady=(0, 12))
         top = ttk.Frame(f)
         top.pack(fill="x", pady=(0, 8))
@@ -320,7 +330,7 @@ class VortexApp:
     def _render_trading_tab(self):
         f = self.tabs["График"]
         ttk.Label(f, text="График — ИИ-трейдер", style="Title.TLabel").pack(anchor="w", pady=(0, 8))
-        ttk.Label(f, text="До 30 брокеров. ИИ учится на каждой секунде, запоминает ошибки, не повторяет.",
+        ttk.Label(f, text="До 30 брокеров. ИИ учится, запоминает ошибки, не повторяет.",
                   style="Dim.TLabel").pack(anchor="w", pady=(0, 12))
         top = ttk.Frame(f)
         top.pack(fill="x", pady=(0, 8))
@@ -374,7 +384,7 @@ class VortexApp:
         ttk.Checkbutton(f, text="Уведомления", variable=self.var_notify).pack(anchor="w", pady=4)
         ttk.Label(f, text="Пауза: 23:00–03:00", style="Dim.TLabel").pack(anchor="w", pady=(12, 0))
         ttk.Label(f, text="Тишина: 20 минут", style="Dim.TLabel").pack(anchor="w")
-        ttk.Label(f, text="Лимит TikTok: 30 аккаунтов · График: 30 аккаунтов", style="Dim.TLabel").pack(anchor="w")
+        ttk.Label(f, text="Лимит TikTok: 30 · График: 30", style="Dim.TLabel").pack(anchor="w")
         ttk.Label(f, text="Порог ресурсов: 95%", style="Dim.TLabel").pack(anchor="w")
         ttk.Label(f, text="Автосохранение: каждые 10 минут", style="Dim.TLabel").pack(anchor="w")
         ttk.Button(f, text="Сохранить", style="Accent.TButton", command=self._save_settings).pack(anchor="w", pady=16)
@@ -505,6 +515,24 @@ class VortexApp:
             BindingDialog(self.root, self.binding_view, self.log)
         except Exception as e:
             self.log(f"[Binding] Ошибка: {e}")
+
+    def _open_help(self):
+        if not HelpDialog:
+            messagebox.showinfo(APP_NAME, "Файл help.py не найден. Залей его в проект.")
+            return
+        try:
+            HelpDialog(self.root)
+        except Exception as e:
+            self.log(f"[Help] Ошибка: {e}")
+
+    def _open_selfcheck(self):
+        if not SelfCheckDialog:
+            messagebox.showinfo(APP_NAME, "Файл selfcheck.py не найден. Залей его в проект.")
+            return
+        try:
+            SelfCheckDialog(self.root, self.log)
+        except Exception as e:
+            self.log(f"[Selfcheck] Ошибка: {e}")
 
     def _open_account_dialog(self):
         AccountDialog(self.root, self.accounts, self.profile_editor,
