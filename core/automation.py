@@ -1,6 +1,5 @@
 import random
 import time
-import threading
 from pathlib import Path
 
 try:
@@ -13,8 +12,6 @@ from core import selectors as S
 
 
 class HumanBehavior:
-    """Имитация поведения человека: паузы, скроллы, клики."""
-
     @staticmethod
     def pause(a=0.6, b=1.8):
         time.sleep(random.uniform(a, b))
@@ -29,7 +26,8 @@ class HumanBehavior:
     @staticmethod
     def move_mouse_random(page):
         try:
-            w, h = page.viewport_size["width"], page.viewport_size["height"]
+            w = page.viewport_size["width"]
+            h = page.viewport_size["height"]
             for _ in range(2):
                 page.mouse.move(random.randint(50, w - 50),
                                 random.randint(50, h - 50))
@@ -39,8 +37,6 @@ class HumanBehavior:
 
 
 class TikTokAutomation:
-    """Основной класс автоматизации. Работает через локальный Playwright."""
-
     def __init__(self, log_cb=None, headless=False):
         self.log = log_cb or (lambda m: None)
         self.headless = headless
@@ -50,10 +46,9 @@ class TikTokAutomation:
         self.pages = {}
         self.running = False
 
-    # ---------- Запуск браузера ----------
     def start(self):
         if not PLAYWRIGHT_OK:
-            self.log("[Automation] Playwright не установлен. Запусти: pip install playwright && python -m playwright install chromium")
+            self.log("[Automation] Playwright не установлен.")
             return False
         if self.running:
             return True
@@ -80,18 +75,19 @@ class TikTokAutomation:
         self.pages.clear()
         self.log("[Automation] Остановлено")
 
-    # ---------- Профиль и страница ----------
     def _get_context(self, username, data_dir):
         if username in self.contexts:
             return self.contexts[username]
         user_dir = Path(data_dir) / f"profile_{username.replace('@', '').replace(' ', '_')}"
         user_dir.mkdir(parents=True, exist_ok=True)
+        state_file = user_dir / "state.json"
         ctx = self.browser.new_context(
             viewport={"width": 1280, "height": 800},
-            user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-                       "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+            user_agent=("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                        "AppleWebKit/537.36 (KHTML, like Gecko) "
+                        "Chrome/124.0.0.0 Safari/537.36"),
             locale="ru-RU",
-            storage_state=str(user_dir / "state.json") if (user_dir / "state.json").exists() else None,
+            storage_state=str(state_file) if state_file.exists() else None,
         )
         self.contexts[username] = ctx
         return ctx
@@ -112,19 +108,16 @@ class TikTokAutomation:
         except Exception as e:
             self.log(f"[Automation] Не удалось сохранить состояние {username}: {e}")
 
-    # ---------- Вход ----------
     def login(self, username, data_dir, login=None, password=None):
         try:
             page = self._get_page(username, data_dir)
             page.goto("https://www.tiktok.com/", timeout=30000)
             HumanBehavior.pause(2, 3)
-            # Проверка — уже вошли?
             if page.query_selector(S.FOLLOW_BUTTON) or page.query_selector(S.VIDEO_ITEM):
                 self.log(f"[Login] {username} уже авторизован")
                 return True
             if not login or not password:
-                # Открываем окно логина для ручного входа (капча / Google)
-                self.log(f"[Login] {username} — требуется ручной вход в открытом окне")
+                self.log(f"[Login] {username} — ручной вход, открою окно")
                 page.goto("https://www.tiktok.com/login", timeout=30000)
                 page.wait_for_timeout(120000)
                 self._save_state(username, data_dir)
@@ -135,9 +128,8 @@ class TikTokAutomation:
             page.fill(S.LOGIN_PASSWORD, password)
             page.click(S.LOGIN_SUBMIT)
             HumanBehavior.pause(2, 4)
-            # Капча?
             if page.query_selector(S.CAPTCHA_IFRAME):
-                self.log(f"[Login] {username} — капча. Окно открыто, подтверди вручную.")
+                self.log(f"[Login] {username} — капча, подтверди вручную")
                 page.wait_for_timeout(120000)
             self._save_state(username, data_dir)
             self.log(f"[Login] {username} — вход выполнен")
@@ -146,9 +138,7 @@ class TikTokAutomation:
             self.log(f"[Login] Ошибка {username}: {e}")
             return False
 
-    # ---------- Прогрев (24 часа поведенческий) ----------
     def warmup_account(self, username, topic, data_dir, minutes=60):
-        """Имитирует поведение реального пользователя."""
         try:
             page = self._get_page(username, data_dir)
             self.log(f"[Warmup] {username} — прогрев по теме '{topic}'")
@@ -161,10 +151,8 @@ class TikTokAutomation:
                 HumanBehavior.scroll(page, random.randint(1, 3))
                 HumanBehavior.move_mouse_random(page)
                 HumanBehavior.pause(4, 12)
-                # Иногда смотрим видео целиком
                 if random.random() < 0.25:
                     HumanBehavior.pause(8, 15)
-                # Иногда лайк
                 if random.random() < 0.15:
                     try:
                         btn = page.query_selector(S.LIKE_BUTTON)
@@ -173,7 +161,6 @@ class TikTokAutomation:
                             self.log(f"[Warmup] {username} — лайк")
                     except Exception:
                         pass
-                # Иногда коммент
                 if random.random() < 0.05:
                     try:
                         cbtn = page.query_selector(S.COMMENT_BUTTON)
@@ -191,18 +178,16 @@ class TikTokAutomation:
                                     self.log(f"[Warmup] {username} — коммент")
                     except Exception:
                         pass
-                # Иногда «зависаем» в профиле
                 if random.random() < 0.08:
                     self.log(f"[Warmup] {username} — пауза в профиле")
                     HumanBehavior.pause(60, 180)
             self._save_state(username, data_dir)
-            self.log(f"[Warmup] {username} — прогрев завершён")
+            self.log(f"[Warmup] {username} — завершён")
             return True
         except Exception as e:
             self.log(f"[Warmup] Ошибка {username}: {e}")
             return False
 
-    # ---------- Публикация ----------
     def publish_video(self, username, video_path, caption, banner_path, data_dir):
         try:
             if not Path(video_path).exists():
@@ -212,27 +197,21 @@ class TikTokAutomation:
             page.goto("https://www.tiktok.com/tiktokstudio/upload", timeout=30000)
             HumanBehavior.pause(2, 3)
 
-            # Загрузка видео
             file_input = page.query_selector(S.UPLOAD_INPUT)
             if not file_input:
-                self.log(f"[Publish] {username} — не найдено поле загрузки")
+                self.log(f"[Publish] {username} — поле загрузки не найдено")
                 return False
             file_input.set_input_files(video_path)
             self.log(f"[Publish] {username} — видео загружено")
-            HumanBehavior.pause(5, 10)
+            HumanBehavior.pause(6, 12)
 
-            # Описание
             editor = page.query_selector(S.CAPTION_EDITOR)
             if editor and caption:
                 editor.click()
                 editor.type(caption, delay=random.randint(40, 90))
-                self.log(f"[Publish] {username} — описание добавлено")
                 HumanBehavior.pause(1, 2)
+                self.log(f"[Publish] {username} — описание добавлено")
 
-            # Баннер уже вшит в видео на этапе генерации,
-            # поэтому отдельная вставка здесь не требуется.
-
-            # Публикация
             post_btn = page.query_selector(S.POST_BUTTON)
             if not post_btn:
                 self.log(f"[Publish] {username} — кнопка публикации не найдена")
@@ -240,26 +219,26 @@ class TikTokAutomation:
             post_btn.click()
             HumanBehavior.pause(4, 8)
             self._save_state(username, data_dir)
-            self.log(f"[Publish] {username} — видео опубликовано")
+            self.log(f"[Publish] {username} — опубликовано")
             return True
         except Exception as e:
             self.log(f"[Publish] Ошибка {username}: {e}")
             return False
 
-    # ---------- Парсинг аналитики ----------
     def fetch_analytics(self, username, data_dir):
-        """Возвращает список видео с метриками со страницы профиля."""
         try:
             page = self._get_page(username, data_dir)
             page.goto(f"https://www.tiktok.com/@{username.lstrip('@')}", timeout=30000)
             HumanBehavior.pause(2, 4)
-            items = page.query_selector_all(S.VIDEO_ITEM)
+            items = page.query_selector_all(S.PROFILE_VIDEO)
             results = []
-            for item in items[:20]:
+            for item in items[:30]:
                 try:
-                    text = item.inner_text()
-                    parts = text.split("\n")
-                    results.append({"video": " | ".join(parts[:2])[:80]})
+                    likes = item.query_selector(S.PROFILE_LIKE)
+                    results.append({
+                        "video": "—",
+                        "views": likes.inner_text() if likes else "0",
+                    })
                 except Exception:
                     continue
             self.log(f"[Analytics] {username} — собрано {len(results)} видео")
