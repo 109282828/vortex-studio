@@ -10,6 +10,15 @@ from config import load_config, save_config, ICON_FILE, APP_NAME, ensure_dirs
 from icon_gen import generate_icon
 from vpn_hook import ensure_vpn
 
+from core.accounts import AccountsManager
+from core.scheduler import Scheduler, in_pause_window
+from core.analytics import Analytics
+from core.generator import Generator
+from core.chat import Chat
+from core.console import Console
+from core.screen import ScreenGrid
+from core.automation import AutomationStub
+
 try:
     from tray import TrayApp
     HAS_TRAY = True
@@ -22,6 +31,14 @@ class VortexApp:
         self.root = root
         self.cfg = load_config()
         ensure_dirs()
+        self.console = Console()
+        self.accounts = AccountsManager()
+        self.scheduler = Scheduler(self.accounts, self.log)
+        self.analytics = Analytics()
+        self.generator = Generator(self.log)
+        self.chat = Chat()
+        self.screen = ScreenGrid(40)
+        self.automation = AutomationStub(self.log)
 
         if not ICON_FILE.exists():
             try:
@@ -58,7 +75,21 @@ class VortexApp:
                 self.tray = None
 
         self.root.protocol("WM_DELETE_WINDOW", self.hide_to_tray)
-        self.root.after(200, self._start_placeholder_tasks)
+        self.root.after(200, self._start_background)
+
+    def log(self, text):
+        try:
+            self.console.log(text)
+            self._append_console(text)
+        except Exception:
+            pass
+
+    def _append_console(self, text):
+        try:
+            self.console_log.insert("end", text + "\n")
+            self.console_log.see("end")
+        except Exception:
+            pass
 
     def _setup_styles(self):
         style = ttk.Style()
@@ -74,21 +105,16 @@ class VortexApp:
         style.configure("TFrame", background=bg)
         style.configure("Card.TFrame", background=card)
         style.configure("TLabel", background=bg, foreground=fg, font=("Segoe UI", 10))
-        style.configure("Card.TLabel", background=card, foreground=fg, font=("Segoe UI", 10))
         style.configure("Dim.TLabel", background=bg, foreground=dim, font=("Segoe UI", 9))
         style.configure("Title.TLabel", background=bg, foreground="#ffffff", font=("Segoe UI", 20, "bold"))
         style.configure("Accent.TButton", background=accent, foreground="#ffffff",
                         font=("Segoe UI", 10, "bold"), borderwidth=0)
         style.map("Accent.TButton", background=[("active", "#a78bfa")])
-        style.configure("Ghost.TButton", background=card, foreground=fg,
-                        font=("Segoe UI", 10), borderwidth=0)
+        style.configure("Ghost.TButton", background=card, foreground=fg, font=("Segoe UI", 10), borderwidth=0)
         style.map("Ghost.TButton", background=[("active", "#1a1a25")])
         style.configure("TNotebook", background=bg, borderwidth=0)
-        style.configure("TNotebook.Tab", background=card, foreground=dim,
-                        padding=[14, 8], font=("Segoe UI", 10))
-        style.map("TNotebook.Tab",
-                  background=[("selected", "#1a1a25")],
-                  foreground=[("selected", "#ffffff")])
+        style.configure("TNotebook.Tab", background=card, foreground=dim, padding=[14, 8], font=("Segoe UI", 10))
+        style.map("TNotebook.Tab", background=[("selected", "#1a1a25")], foreground=[("selected", "#ffffff")])
 
     def _build_header(self):
         top = ttk.Frame(self.root)
@@ -128,8 +154,11 @@ class VortexApp:
         top.pack(fill="x", pady=(0, 8))
         ttk.Button(top, text="+ Добавить аккаунт", style="Accent.TButton",
                    command=self._add_account_dialog).pack(side="left")
-        ttk.Button(top, text="Запустить всё", style="Ghost.TButton").pack(side="left", padx=6)
-        ttk.Button(top, text="Пауза", style="Ghost.TButton").pack(side="left", padx=6)
+        ttk.Button(top, text="Запустить всё", style="Ghost.TButton",
+                   command=self._start_all).pack(side="left", padx=6)
+        ttk.Button(top, text="Пауза", style="Ghost.TButton",
+                   command=self._pause_all).pack(side="left", padx=6)
+
         cols = ("username", "topic", "status", "interval", "best_time")
         tree = ttk.Treeview(f, columns=cols, show="headings", height=14)
         for c, t in zip(cols, ["Аккаунт", "Тема", "Статус", "Интервал", "Лучшее время"]):
@@ -160,8 +189,9 @@ class VortexApp:
         ttk.Label(f, text="Публикация и расписание", style="Title.TLabel").pack(anchor="w")
         ttk.Label(f, text="3–4 видео в день, лучшее время подбирает ИИ. Пауза 23:00–03:00 по МСК.",
                   style="Dim.TLabel").pack(anchor="w", pady=(6, 12))
-        for acc in self.cfg["accounts"]:
-            ttk.Label(f, text=f"• {acc.get('username', '—')} — {acc.get('interval', 3)}/день").pack(anchor="w")
+        self.publishing_list = ttk.Frame(f)
+        self.publishing_list.pack(fill="both", expand=True)
+        self._refresh_publishing()
 
     def _render_analytics_tab(self):
         f = self.tabs["Аналитика"]
@@ -174,6 +204,7 @@ class VortexApp:
             tree.heading(c, text=t)
             tree.column(c, width=180, anchor="w")
         tree.pack(fill="both", expand=True)
+        self.analytics_tree = tree
 
     def _render_chat_tab(self):
         f = self.tabs["Чат"]
@@ -211,13 +242,14 @@ class VortexApp:
     def _render_screen_tab(self):
         f = self.tabs["Экран"]
         ttk.Label(f, text="Экран активности", style="Title.TLabel").pack(anchor="w")
-        ttk.Label(f, text="Сетка до 40 окон. Наблюдение за ИИ в реальном времени.", style="Dim.TLabel").pack(anchor="w", pady=(6, 12))
+        ttk.Label(f, text="Сетка до 40 окон. Наблюдение за ИИ в реальном времени.",
+                  style="Dim.TLabel").pack(anchor="w", pady=(6, 12))
         grid = ttk.Frame(f)
         grid.pack(fill="both", expand=True)
         self.screen_windows = []
         for i in range(40):
-            box = tk.Frame(grid, bg="#12121a", bd=0, highlightbackground="#242433",
-                           highlightthickness=1)
+            box = tk.Frame(grid, bg="#12121a", bd=0,
+                           highlightbackground="#242433", highlightthickness=1)
             box.grid(row=i // 8, column=i % 8, padx=4, pady=4, sticky="nsew")
             lbl = tk.Label(box, text=f"#{i+1}\n—", bg="#12121a", fg="#8b8a99",
                            font=("Segoe UI", 8))
@@ -236,13 +268,11 @@ class VortexApp:
 
     def _admin_login(self):
         if self.cfg.get("registered"):
-            messagebox.showinfo(APP_NAME, "Вы уже авторизованы как администратор.")
+            messagebox.showinfo(APP_NAME, "Вы уже авторизованы.")
             return
-        code = self.cfg.get("admin_code")
-        if not code:
-            code = "6767"
-            self.cfg["admin_code"] = code
-            save_config(self.cfg)
+        code = self.cfg.get("admin_code") or "6767"
+        self.cfg["admin_code"] = code
+        save_config(self.cfg)
         ans = messagebox.askstring(APP_NAME, "Введите код администратора:")
         if ans == code:
             self.cfg["registered"] = True
@@ -254,19 +284,9 @@ class VortexApp:
     def _check_vpn(self):
         try:
             ok = ensure_vpn(self.cfg["settings"].get("vpn_app", "Hiddify"))
-            if not ok:
-                self._log_console("[VPN] VPN не активен и не удалось запустить автоматически.")
-            else:
-                self._log_console("[VPN] VPN активен.")
+            self.log("[VPN] активен" if ok else "[VPN] не активен и не запущен")
         except Exception as e:
-            self._log_console(f"[VPN] Ошибка: {e}")
-
-    def _log_console(self, text):
-        try:
-            self.console_log.insert("end", f"{text}\n")
-            self.console_log.see("end")
-        except Exception:
-            pass
+            self.log(f"[VPN] Ошибка: {e}")
 
     def _add_account_dialog(self):
         win = tk.Toplevel(self.root)
@@ -294,22 +314,11 @@ class VortexApp:
             if not uname:
                 messagebox.showerror(APP_NAME, "Введите логин.")
                 return
-            import datetime
-            acc = {
-                "username": uname,
-                "topic": topic.get().strip() or "—",
-                "language": lang.get(),
-                "interval": int(interval.get() or 3),
-                "best_time": "авто",
-                "banner": "",
-                "status": "прогрев 24ч",
-                "created": datetime.datetime.now().isoformat(timespec="seconds"),
-            }
-            self.cfg["accounts"].append(acc)
-            save_config(self.cfg)
+            self.accounts.add(uname, topic.get().strip() or "—", lang.get(), int(interval.get() or 3))
             self._refresh_accounts()
+            self._refresh_publishing()
             win.destroy()
-            self._log_console(f"[Аккаунт] Добавлен {uname} — прогрев 24 часа.")
+            self.log(f"[Аккаунт] {uname} — прогрев 24 часа")
 
         ttk.Button(win, text="Сохранить", style="Accent.TButton", command=save).pack(pady=14)
 
@@ -317,7 +326,7 @@ class VortexApp:
         try:
             for row in self.accounts_tree.get_children():
                 self.accounts_tree.delete(row)
-            for acc in self.cfg["accounts"]:
+            for acc in self.accounts.list():
                 self.accounts_tree.insert("", "end", values=(
                     acc.get("username", "—"),
                     acc.get("topic", "—"),
@@ -328,31 +337,56 @@ class VortexApp:
         except Exception:
             pass
 
+    def _refresh_publishing(self):
+        try:
+            for w in self.publishing_list.winfo_children():
+                w.destroy()
+            for acc in self.accounts.list():
+                ttk.Label(self.publishing_list,
+                          text=f"• {acc.get('username', '—')} — {acc.get('interval', 3)}/день").pack(anchor="w")
+        except Exception:
+            pass
+
+    def _start_all(self):
+        self.scheduler.start()
+        for acc in self.accounts.list():
+            self.log(f"[Запуск] {acc['username']} — {acc['status']}")
+        self.automation.start()
+
+    def _pause_all(self):
+        self.scheduler.stop()
+        self.automation.stop()
+        self.log("[Пауза] Активность остановлена")
+
     def _generate_video(self):
         topic = self.topic_entry.get().strip()
         if not topic:
             messagebox.showwarning(APP_NAME, "Введи тему.")
             return
         self.gen_log.insert("end", f"\n[Генерация] Тема: {topic}\n")
-        self.gen_log.insert("end", "[Анализ] Ищу актуальные видео по теме...\n")
         self.gen_log.see("end")
-        self.root.after(1200, lambda: self._gen_step(topic, 1))
 
-    def _gen_step(self, topic, step):
-        if step <= 3:
-            self.gen_log.insert("end", f"[Анализ] Просмотрено {step * 350} видео...\n")
-            self.gen_log.see("end")
-            self.root.after(900, lambda: self._gen_step(topic, step + 1))
-        else:
-            self.gen_log.insert("end", "[Готово] План видео собран (демо-режим).\n")
-            self.gen_log.see("end")
+        def progress(p):
+            self.root.after(0, lambda: self.gen_log.insert("end", f"[Анализ] {p}%\n"))
+            self.root.after(0, lambda: self.gen_log.see("end"))
+
+        def run():
+            info = self.generator.analyze_topic(topic, progress_cb=progress)
+            plan = self.generator.build_video_plan(topic, info["best_duration"])
+            self.root.after(0, lambda: self.gen_log.insert(
+                "end", f"[Готово] Длительность {plan['duration']}с, баннер в {plan['banner_insert_time']}с\n"))
+            self.root.after(0, lambda: self.gen_log.see("end"))
+
+        import threading
+        threading.Thread(target=run, daemon=True).start()
 
     def _send_chat(self):
         text = self.chat_entry.get().strip()
         if not text:
             return
         self.chat_log.insert("end", f"\nВы: {text}\n")
-        self.chat_log.insert("end", "VORTEX: Понял, работаю над этим.\n")
+        reply = self.chat.send(text)
+        self.chat_log.insert("end", f"VORTEX: {reply}\n")
         self.chat_log.see("end")
         self.chat_entry.delete(0, "end")
 
@@ -362,8 +396,8 @@ class VortexApp:
         save_config(self.cfg)
         messagebox.showinfo(APP_NAME, "Настройки сохранены.")
 
-    def _start_placeholder_tasks(self):
-        self._log_console("[Система] VORTEX Studio запущен.")
+    def _start_background(self):
+        self.log("[Система] VORTEX Studio запущен.")
 
     def show_window(self):
         try:
