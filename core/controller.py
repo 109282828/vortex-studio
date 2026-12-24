@@ -1,18 +1,15 @@
 import time
 import threading
 import random
-from datetime import datetime
+from datetime import datetime, timedelta
+from pathlib import Path
 
 
 class AccountController:
-    """
-    Управляет запуском/остановкой/перезапуском аккаунтов по очереди,
-    чтобы не выглядело как бот-ферма.
-    """
-
     def __init__(self, automation, accounts_manager, log_cb=None,
-                 stop_interval=(30, 60), start_interval=(15, 40),
-                 refresh_interval=(20, 50), silence_minutes=20):
+                 stop_interval=(15, 30), start_interval=(8, 20),
+                 refresh_interval=(10, 25), silence_minutes=20,
+                 warmup_minutes=24 * 60):
         self.automation = automation
         self.accounts = accounts_manager
         self.log = log_cb or (lambda m: None)
@@ -20,12 +17,13 @@ class AccountController:
         self.start_interval = start_interval
         self.refresh_interval = refresh_interval
         self.silence_minutes = silence_minutes
+        self.warmup_minutes = warmup_minutes
 
         self.running = False
         self.silence_until = None
         self.paused_accounts = set()
+        self._warmup_started = set()
 
-    # ---------- Проверка тишины ----------
     def is_silence(self):
         if self.silence_until is None:
             return False
@@ -37,10 +35,71 @@ class AccountController:
 
     def start_silence(self, minutes=None):
         minutes = minutes or self.silence_minutes
-        self.silence_until = datetime.now() + __import__("datetime").timedelta(minutes=minutes)
+        self.silence_until = datetime.now() + timedelta(minutes=minutes)
         self.log(f"[Controller] Режим тишины на {minutes} минут")
 
-    # ---------- Стоп / Старт / Перезапуск по очереди ----------
+    def _ensure_login(self, username, acc):
+        safe = username.replace('@', '').replace(' ', '_')
+        state_file = Path(self.automation.data_dir) / f"profile_{safe}" / "state.json"
+        if state_file.exists():
+            return True
+        try:
+            self.log(f"[Controller] Логин {username}...")
+            ok = self.automation.login(
+                username,
+                login=acc.get("email") or None,
+                password=acc.get("password") or None,
+            )
+            if ok:
+                self.log(f"[Controller] {username} — вошли")
+            return bool(ok)
+        except Exception as e:
+            self.log(f"[Controller] Ошибка логина {username}: {e}")
+            return False
+
+    def _start_warmup(self, username, acc):
+        if username in self._warmup_started:
+            return
+        self._warmup_started.add(username)
+        topic = acc.get("topic") or "fyp"
+
+        def worker():
+            try:
+                self.log(f"[Warmup] {username} — старт на {self.warmup_minutes} мин")
+                self.automation.warmup_account(username, topic, minutes=self.warmup_minutes)
+                self.log(f"[Warmup] {username} — завершён")
+            except Exception as e:
+                self.log(f"[Warmup] Ошибка {username}: {e}")
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def start_all(self):
+        self.log("[Controller] Запускаю всех ботов по очереди...")
+
+        def worker():
+            for acc in self.accounts.list():
+                uname = acc.get("username")
+                if not uname:
+                    continue
+                if self.is_silence():
+                    self.log("[Controller] Тишина — старт отложен")
+                    break
+                try:
+                    if not self._ensure_login(uname, acc):
+                        self.log(f"[Controller] {uname} — без логина, пропуск")
+                        continue
+                    self.automation.start_account(uname)
+                    self._start_warmup(uname, acc)
+                    self.paused_accounts.discard(uname)
+                    self.log(f"[Controller] Запущен: {uname}")
+                except Exception as e:
+                    self.log(f"[Controller] Ошибка запуска {uname}: {e}")
+                time.sleep(random.uniform(*self.start_interval))
+            self.running = True
+            self.log("[Controller] Все боты запущены")
+
+        threading.Thread(target=worker, daemon=True).start()
+
     def stop_all(self):
         self.log("[Controller] Останавливаю всех ботов по очереди...")
 
@@ -58,26 +117,6 @@ class AccountController:
                 time.sleep(random.uniform(*self.stop_interval))
             self.running = False
             self.log("[Controller] Все боты остановлены")
-
-        threading.Thread(target=worker, daemon=True).start()
-
-    def start_all(self):
-        self.log("[Controller] Запускаю всех ботов по очереди...")
-
-        def worker():
-            for acc in self.accounts.list():
-                uname = acc.get("username")
-                if not uname:
-                    continue
-                try:
-                    self.automation.start_account(uname)
-                    self.paused_accounts.discard(uname)
-                    self.log(f"[Controller] Запущен: {uname}")
-                except Exception as e:
-                    self.log(f"[Controller] Ошибка запуска {uname}: {e}")
-                time.sleep(random.uniform(*self.start_interval))
-            self.running = True
-            self.log("[Controller] Все боты запущены")
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -99,11 +138,10 @@ class AccountController:
 
         threading.Thread(target=worker, daemon=True).start()
 
-    # ---------- Ночная пауза (23:00–03:00) ----------
     def check_night_pause(self):
         now = datetime.now()
         t = now.strftime("%H:%M")
-        if not ("23:00" <= t or t < "03:00"):
+        if not (t >= "23:00" or t < "03:00"):
             return
         if not self.running:
             return
