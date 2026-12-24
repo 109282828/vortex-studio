@@ -10,7 +10,6 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 from config import load_config, save_config, ICON_FILE, APP_NAME, ensure_dirs, DATA_DIR
 from icon_gen import generate_icon
-from vpn_hook import ensure_vpn
 
 from core.accounts import AccountsManager
 from core.trading_accounts import TradingAccountsManager
@@ -51,19 +50,16 @@ class VortexApp:
         self.cfg = load_config()
         ensure_dirs()
 
-        # --- базовые модули ---
         self.console = Console()
         self.accounts = AccountsManager()
         self.trading_accounts = TradingAccountsManager()
         self.session_store = SessionStore(DATA_DIR)
         self.binding_view = BindingView(self.accounts, self.session_store)
-        self.profile_editor = ProfileEditor(None, self.log, DATA_DIR / "avatars")
 
-        # --- TikTok ---
         self.scheduler = Scheduler(self.accounts, self.log)
         self.automation = TikTokAutomation(self.log, self.notify,
                                            headless=False, data_dir=DATA_DIR)
-        self.profile_editor.automation = self.automation
+        self.profile_editor = ProfileEditor(self.automation, self.log, DATA_DIR / "avatars")
         self.controller = AccountController(self.automation, self.accounts, self.log)
         self.generator = Generator(self.log)
         self.video_builder = VideoBuilder(self.log, DATA_DIR / "videos")
@@ -77,12 +73,10 @@ class VortexApp:
         self.chat = Chat()
         self.screen = ScreenGrid(40)
 
-        # --- График ---
         self.trading_ai = TradingAI(self.log, DATA_DIR / "trading")
         self.trading = TradingAutomation(self.log, self.trading_ai,
                                          headless=False, data_dir=DATA_DIR / "trading")
 
-        # --- монитор ресурсов ---
         self.resource_monitor = ResourceMonitor(
             threshold=95, log_cb=self.log,
             on_high=self._on_high_load,
@@ -98,8 +92,8 @@ class VortexApp:
                 pass
 
         self.root.title(APP_NAME)
-        self.root.geometry("1280x800")
-        self.root.minsize(1080, 680)
+        self.root.geometry("1320x840")
+        self.root.minsize(1100, 700)
         self.root.configure(bg="#0a0a10")
 
         try:
@@ -129,12 +123,14 @@ class VortexApp:
         self.root.after(200, self._start_background)
         self._tick_scheduler()
         self._autosave_loop()
+        self._screen_refresh_loop()
 
     # ---------- ЛОГИ ----------
     def log(self, text):
         try:
             self.console.log(text)
             self._append_console(text)
+            self._append_status(text)
         except Exception:
             pass
 
@@ -148,6 +144,12 @@ class VortexApp:
         try:
             self.console_log.insert("end", text + "\n")
             self.console_log.see("end")
+        except Exception:
+            pass
+
+    def _append_status(self, text):
+        try:
+            self.status_var.set(text)
         except Exception:
             pass
 
@@ -180,6 +182,8 @@ class VortexApp:
         style.map("TNotebook.Tab",
                   background=[("selected", "#1a1a25")],
                   foreground=[("selected", "#ffffff")])
+        style.configure("TEntry", fieldbackground=card, foreground=fg)
+        style.configure("TCombobox", fieldbackground=card, foreground=fg)
 
     # ---------- ШАПКА ----------
     def _build_header(self):
@@ -189,7 +193,8 @@ class VortexApp:
         left = ttk.Frame(top)
         left.pack(side="left")
         ttk.Label(left, text="VORTEX Studio", style="Title.TLabel").pack(side="left")
-        ttk.Label(left, text="TikTok automation · 24/7", style="Dim.TLabel").pack(side="left", padx=14, pady=(8, 0))
+        ttk.Label(left, text="TikTok + Trading automation · 24/7",
+                  style="Dim.TLabel").pack(side="left", padx=14, pady=(8, 0))
 
         right = ttk.Frame(top)
         right.pack(side="right")
@@ -198,15 +203,23 @@ class VortexApp:
         ttk.Button(right, text="Настройки", style="Ghost.TButton",
                    command=lambda: self._select_tab("Настройки")).pack(side="right", padx=4)
 
-        # Панель управления
-        self.top_buttons = TopButtons(
-            self.root,
-            controller=self.controller,
-            binding_view=self.binding_view,
-            on_report=self._open_report,
-            log_cb=self.log,
-        )
-        self.top_buttons.frame.pack(fill="x", padx=20, pady=(0, 6))
+        # Панель управления — свои кнопки, привязанные к контроллеру и окнам
+        bar = ttk.Frame(self.root)
+        bar.pack(fill="x", padx=20, pady=(0, 6))
+        ttk.Button(bar, text="▶ Старт", style="Accent.TButton",
+                   command=self._on_start).pack(side="left", padx=4)
+        ttk.Button(bar, text="■ Стоп", style="Ghost.TButton",
+                   command=self._on_stop).pack(side="left", padx=4)
+        ttk.Button(bar, text="⟳ Перезапуск", style="Ghost.TButton",
+                   command=self._on_restart).pack(side="left", padx=4)
+        ttk.Button(bar, text="🌙 Тишина", style="Ghost.TButton",
+                   command=self._on_silence).pack(side="left", padx=4)
+        ttk.Button(bar, text="📊 Отчёт", style="Ghost.TButton",
+                   command=self._open_report).pack(side="left", padx=4)
+        ttk.Button(bar, text="🔗 Привязка", style="Ghost.TButton",
+                   command=self._open_binding).pack(side="left", padx=4)
+        self.status_var = tk.StringVar(value="Готово к работе")
+        ttk.Label(bar, textvariable=self.status_var, style="Dim.TLabel").pack(side="right", padx=8)
 
     # ---------- ВКЛАДКИ ----------
     def _build_tabs(self):
@@ -233,14 +246,16 @@ class VortexApp:
     def _render_accounts_tab(self):
         f = self.tabs["Аккаунты"]
         ttk.Label(f, text="Аккаунты TikTok", style="Title.TLabel").pack(anchor="w", pady=(0, 8))
-        ttk.Label(f, text="До 30 активных аккаунтов. Больше — предупреждение.",
+        ttk.Label(f, text="До 30 аккаунтов. У каждого своя тема, баннер, интервал и время.",
                   style="Dim.TLabel").pack(anchor="w", pady=(0, 12))
         top = ttk.Frame(f)
         top.pack(fill="x", pady=(0, 8))
         ttk.Button(top, text="+ Добавить аккаунт", style="Accent.TButton",
                    command=self._open_account_dialog).pack(side="left")
-        ttk.Button(top, text="Баннер", style="Ghost.TButton",
+        ttk.Button(top, text="🖼 Баннер", style="Ghost.TButton",
                    command=self._set_banner_dialog).pack(side="left", padx=6)
+        ttk.Button(top, text="👤 Профиль", style="Ghost.TButton",
+                   command=self._edit_profile_dialog).pack(side="left", padx=6)
         ttk.Button(top, text="Удалить", style="Ghost.TButton",
                    command=self._delete_account_dialog).pack(side="left", padx=6)
 
@@ -250,6 +265,7 @@ class VortexApp:
             tree.heading(c, text=t)
             tree.column(c, width=200 if c == "topic" else 130, anchor="w")
         tree.pack(fill="both", expand=True, pady=8)
+        tree.bind("<Double-1>", lambda e: self._open_binding())
         self.accounts_tree = tree
         self._refresh_accounts()
 
@@ -257,14 +273,13 @@ class VortexApp:
     def _render_generation_tab(self):
         f = self.tabs["Генерация"]
         ttk.Label(f, text="ИИ-генерация видео", style="Title.TLabel").pack(anchor="w", pady=(0, 8))
-        ttk.Label(f, text="Введи тему — ИИ проанализирует тренды TikTok и соберёт ролик.",
+        ttk.Label(f, text="Введи тему — ИИ проанализирует тренды TikTok, соберёт видео с озвучкой и баннером.",
                   style="Dim.TLabel").pack(anchor="w", pady=(0, 12))
         row = ttk.Frame(f)
         row.pack(fill="x")
         ttk.Label(row, text="Тема:", style="TLabel").pack(side="left")
         self.topic_entry = ttk.Entry(row, width=60)
         self.topic_entry.pack(side="left", padx=8, fill="x", expand=True)
-
         self.var_quality_4k = tk.BooleanVar(value=False)
         ttk.Checkbutton(row, text="4K", variable=self.var_quality_4k).pack(side="left", padx=6)
         ttk.Button(row, text="Сгенерировать", style="Accent.TButton",
@@ -278,7 +293,7 @@ class VortexApp:
     def _render_publishing_tab(self):
         f = self.tabs["Публикация"]
         ttk.Label(f, text="Публикация и расписание", style="Title.TLabel").pack(anchor="w")
-        ttk.Label(f, text="3–4 видео в день, лучшее время подбирает ИИ. Пауза 23:00–03:00 по МСК.",
+        ttk.Label(f, text="3–4 видео в день, время подбирает ИИ. Пауза 23:00–03:00 по МСК.",
                   style="Dim.TLabel").pack(anchor="w", pady=(6, 12))
         self.publishing_list = ttk.Frame(f)
         self.publishing_list.pack(fill="both", expand=True)
@@ -304,25 +319,34 @@ class VortexApp:
     # ---------- ГРАФИК ----------
     def _render_trading_tab(self):
         f = self.tabs["График"]
-        ttk.Label(f, text="График — трейдинг-бот", style="Title.TLabel").pack(anchor="w", pady=(0, 8))
-        ttk.Label(f, text="До 30 аккаунтов. Вставляй ссылку на брокера, бот сам учится.",
+        ttk.Label(f, text="График — ИИ-трейдер", style="Title.TLabel").pack(anchor="w", pady=(0, 8))
+        ttk.Label(f, text="До 30 брокеров. ИИ учится на каждой секунде, запоминает ошибки, не повторяет.",
                   style="Dim.TLabel").pack(anchor="w", pady=(0, 12))
-
         top = ttk.Frame(f)
         top.pack(fill="x", pady=(0, 8))
         ttk.Button(top, text="+ Добавить брокера", style="Accent.TButton",
                    command=self._open_trading_dialog).pack(side="left")
+        ttk.Button(top, text="▶ Учить ИИ", style="Ghost.TButton",
+                   command=self._start_trading_learning).pack(side="left", padx=6)
+        ttk.Button(top, text="■ Стоп", style="Ghost.TButton",
+                   command=self._stop_trading).pack(side="left", padx=6)
+        ttk.Button(top, text="Экран", style="Ghost.TButton",
+                   command=self._open_trading_screen).pack(side="left", padx=6)
         ttk.Button(top, text="Удалить", style="Ghost.TButton",
                    command=self._delete_trading_dialog).pack(side="left", padx=6)
 
-        cols = ("name", "broker_url", "mode", "withdraw", "status")
-        tree = ttk.Treeview(f, columns=cols, show="headings", height=14)
-        for c, t in zip(cols, ["Название", "Брокер", "Режим", "Вывод", "Статус"]):
+        cols = ("name", "broker_url", "mode", "withdraw", "status", "errors")
+        tree = ttk.Treeview(f, columns=cols, show="headings", height=10)
+        for c, t in zip(cols, ["Название", "Брокер", "Режим", "Вывод", "Статус", "Ошибок"]):
             tree.heading(c, text=t)
-            tree.column(c, width=200 if c == "broker_url" else 140, anchor="w")
+            tree.column(c, width=180, anchor="w")
         tree.pack(fill="both", expand=True, pady=8)
         self.trading_tree = tree
         self._refresh_trading()
+
+        ttk.Label(f, text="Лог обучения ИИ:", style="TLabel").pack(anchor="w", pady=(8, 4))
+        self.trading_log = tk.Text(f, bg="#12121a", fg="#e8e6f2", bd=0, height=10, wrap="word")
+        self.trading_log.pack(fill="both", expand=True)
 
     # ---------- ЧАТ ----------
     def _render_chat_tab(self):
@@ -335,6 +359,7 @@ class VortexApp:
         row.pack(fill="x", pady=(8, 0))
         self.chat_entry = ttk.Entry(row)
         self.chat_entry.pack(side="left", fill="x", expand=True, padx=(0, 8))
+        self.chat_entry.bind("<Return>", lambda e: self._send_chat())
         ttk.Button(row, text="Отправить", style="Accent.TButton",
                    command=self._send_chat).pack(side="left")
 
@@ -347,10 +372,11 @@ class VortexApp:
         self.var_notify = tk.BooleanVar(value=s.get("notifications", True))
         ttk.Checkbutton(f, text="Автозапуск VPN, если выключен", variable=self.var_auto_vpn).pack(anchor="w", pady=4)
         ttk.Checkbutton(f, text="Уведомления", variable=self.var_notify).pack(anchor="w", pady=4)
-        ttk.Label(f, text=f"Пауза: 23:00–03:00", style="Dim.TLabel").pack(anchor="w", pady=(12, 0))
-        ttk.Label(f, text=f"Тишина: 20 минут", style="Dim.TLabel").pack(anchor="w")
-        ttk.Label(f, text=f"Лимит TikTok: 30 аккаунтов, График: 30 аккаунтов", style="Dim.TLabel").pack(anchor="w")
-        ttk.Label(f, text=f"Порог ресурсов: 95%", style="Dim.TLabel").pack(anchor="w")
+        ttk.Label(f, text="Пауза: 23:00–03:00", style="Dim.TLabel").pack(anchor="w", pady=(12, 0))
+        ttk.Label(f, text="Тишина: 20 минут", style="Dim.TLabel").pack(anchor="w")
+        ttk.Label(f, text="Лимит TikTok: 30 аккаунтов · График: 30 аккаунтов", style="Dim.TLabel").pack(anchor="w")
+        ttk.Label(f, text="Порог ресурсов: 95%", style="Dim.TLabel").pack(anchor="w")
+        ttk.Label(f, text="Автосохранение: каждые 10 минут", style="Dim.TLabel").pack(anchor="w")
         ttk.Button(f, text="Сохранить", style="Accent.TButton", command=self._save_settings).pack(anchor="w", pady=16)
 
     # ---------- КОНСОЛЬ ----------
@@ -375,16 +401,38 @@ class VortexApp:
                            highlightbackground="#242433", highlightthickness=1,
                            cursor="hand2")
             box.grid(row=i // 8, column=i % 8, padx=4, pady=4, sticky="nsew")
-            lbl = tk.Label(box, text=f"#{i+1}\n—", bg="#12121a", fg="#8b8a99",
-                           font=("Segoe UI", 8))
-            lbl.pack(expand=True, fill="both")
+            title = tk.Label(box, text=f"Окно #{i+1}", bg="#12121a", fg="#e8e6f2",
+                             font=("Segoe UI", 8, "bold"))
+            title.pack(anchor="w", padx=6, pady=(4, 0))
+            body = tk.Label(box, text="Ожидание аккаунта", bg="#12121a", fg="#8b8a99",
+                            font=("Segoe UI", 8))
+            body.pack(expand=True, fill="both")
             box.bind("<Button-1>", lambda e, idx=i: self._open_screen_full(idx))
-            lbl.bind("<Button-1>", lambda e, idx=i: self._open_screen_full(idx))
-            self.screen_windows.append(lbl)
+            title.bind("<Button-1>", lambda e, idx=i: self._open_screen_full(idx))
+            body.bind("<Button-1>", lambda e, idx=i: self._open_screen_full(idx))
+            self.screen_windows.append({"title": title, "body": body})
         for r in range(5):
             grid.rowconfigure(r, weight=1)
         for c in range(8):
             grid.columnconfigure(c, weight=1)
+
+    def _screen_refresh_loop(self):
+        try:
+            accs = self.accounts.list()
+            for i, w in enumerate(self.screen_windows):
+                if i < len(accs):
+                    a = accs[i]
+                    w["title"].config(text=f"@{a.get('username','—')}")
+                    w["body"].config(text=f"Статус: {a.get('status','—')}\nТема: {a.get('topic','—')}")
+                else:
+                    w["title"].config(text=f"Окно #{i+1}")
+                    w["body"].config(text="Ожидание аккаунта")
+        except Exception:
+            pass
+        try:
+            self.root.after(5000, self._screen_refresh_loop)
+        except Exception:
+            pass
 
     # ---------- ДЕЙСТВИЯ ----------
     def _select_tab(self, name):
@@ -395,25 +443,68 @@ class VortexApp:
 
     def _admin_login(self):
         if self.cfg.get("registered"):
-            messagebox.showinfo(APP_NAME, "Вы уже авторизованы.")
+            messagebox.showinfo(APP_NAME, "Вы уже авторизованы как администратор.")
             return
         code = self.cfg.get("admin_code") or "6767"
         self.cfg["admin_code"] = code
         save_config(self.cfg)
         ans = messagebox.askstring(APP_NAME, "Введите код администратора:")
-        if ans == code:
+        if ans is None:
+            return
+        if ans.strip() == str(code):
             self.cfg["registered"] = True
             save_config(self.cfg)
             messagebox.showinfo(APP_NAME, "Добро пожаловать, администратор.")
+            self.log("[Admin] Вход выполнен")
         else:
             messagebox.showerror(APP_NAME, "Неверный код.")
 
     def _check_vpn(self):
         try:
-            ok = ensure_vpn(self.cfg["settings"].get("vpn_app", "Happ"))
+            ok = False
+            try:
+                from vpn_hook import ensure_vpn
+                ok = ensure_vpn(self.cfg["settings"].get("vpn_app", "Happ"))
+            except Exception:
+                ok = False
             self.log("[VPN] активен" if ok else "[VPN] не активен")
         except Exception as e:
             self.log(f"[VPN] Ошибка: {e}")
+
+    def _on_start(self):
+        if not self.automation.start():
+            messagebox.showerror(APP_NAME, "Playwright не установлен. Установи: python -m playwright install chromium")
+            return
+        self.controller.start_all()
+        self.scheduler.start()
+        self.log("[UI] Старт всех ботов (по очереди)")
+        self.status_var.set("Работает")
+
+    def _on_stop(self):
+        self.controller.stop_all()
+        self.scheduler.stop()
+        self.log("[UI] Стоп всех ботов (по очереди)")
+        self.status_var.set("Остановлено")
+
+    def _on_restart(self):
+        self.controller.restart_all()
+        self.log("[UI] Перезапуск страниц (по очереди)")
+
+    def _on_silence(self):
+        self.controller.start_silence()
+        self.log("[UI] Режим тишины 20 минут")
+
+    def _open_report(self):
+        try:
+            ReportDialog(self.root, self.analytics, self.log)
+        except Exception as e:
+            self.log(f"[Report] Ошибка: {e}")
+
+    def _open_binding(self):
+        try:
+            BindingDialog(self.root, self.binding_view, self.log)
+        except Exception as e:
+            self.log(f"[Binding] Ошибка: {e}")
 
     def _open_account_dialog(self):
         AccountDialog(self.root, self.accounts, self.profile_editor,
@@ -460,10 +551,61 @@ class VortexApp:
             self.log(f"[Баннер] {username} — установлен")
             messagebox.showinfo(APP_NAME, "Баннер установлен.")
 
+    def _edit_profile_dialog(self):
+        sel = self.accounts_tree.selection()
+        if not sel:
+            messagebox.showinfo(APP_NAME, "Выбери аккаунт.")
+            return
+        values = self.accounts_tree.item(sel[0], "values")
+        username = values[0] if values else None
+        if not username:
+            return
+        acc = self.accounts.get(username)
+        if not acc:
+            return
+        win = tk.Toplevel(self.root)
+        win.title(f"Профиль @{username}")
+        win.geometry("480x420")
+        win.configure(bg="#0a0a10")
+        ttk.Label(win, text=f"Редактирование @{username}", style="Title.TLabel").pack(anchor="w", padx=16, pady=(14, 8))
+        ttk.Label(win, text="Ник:").pack(anchor="w", padx=16)
+        e_nick = ttk.Entry(win, width=42)
+        e_nick.insert(0, acc.get("nickname", ""))
+        e_nick.pack(padx=16, pady=4)
+        ttk.Label(win, text="Описание:").pack(anchor="w", padx=16, pady=(8, 0))
+        e_bio = ttk.Entry(win, width=42)
+        e_bio.insert(0, acc.get("bio", ""))
+        e_bio.pack(padx=16, pady=4)
+        ttk.Label(win, text="Аватарка (.png):").pack(anchor="w", padx=16, pady=(8, 0))
+        avatar_var = tk.StringVar(value=acc.get("avatar", ""))
+        row = ttk.Frame(win)
+        row.pack(anchor="w", padx=16, pady=4)
+        ttk.Label(row, textvariable=avatar_var, style="Dim.TLabel").pack(side="left", padx=(0, 8))
+
+        def pick():
+            p = filedialog.askopenfilename(filetypes=[("PNG", "*.png")])
+            if p:
+                avatar_var.set(p)
+
+        ttk.Button(row, text="Выбрать", style="Ghost.TButton", command=pick).pack(side="left")
+
+        def save():
+            self.accounts.update(
+                username,
+                nickname=e_nick.get().strip() or username,
+                bio=e_bio.get().strip(),
+                avatar=avatar_var.get(),
+            )
+            self._refresh_accounts()
+            win.destroy()
+            self.log(f"[Профиль] {username} — сохранён (применится при запуске)")
+
+        ttk.Button(win, text="Сохранить", style="Accent.TButton", command=save).pack(pady=14)
+
     def _open_trading_dialog(self):
         win = tk.Toplevel(self.root)
         win.title("Добавить брокера")
-        win.geometry("520x620")
+        win.geometry("520x640")
         win.configure(bg="#0a0a10")
         ttk.Label(win, text="Брокер", style="Title.TLabel").pack(anchor="w", padx=18, pady=(16, 8))
         ttk.Label(win, text="Название:").pack(anchor="w", padx=18)
@@ -529,6 +671,68 @@ class VortexApp:
             self.trading_accounts.remove(name)
             self._refresh_trading()
 
+    def _start_trading_learning(self):
+        accs = self.trading_accounts.list()
+        if not accs:
+            messagebox.showinfo(APP_NAME, "Сначала добавь брокера.")
+            return
+        self.trading_log.insert("end", "[Trading] Запуск обучения ИИ...\n")
+
+        def worker():
+            for acc in accs:
+                name = acc.get("name")
+                url = acc.get("broker_url")
+                self._tlog(f"[Trading] {name} — открываю {url}")
+                try:
+                    if self.trading.start():
+                        self.trading.open_account(name, url, acc.get("email"), acc.get("password"))
+                except Exception as e:
+                    self._tlog(f"[Trading] Ошибка {name}: {e}")
+            for step in range(120):
+                for acc in accs:
+                    res = self.trading.tick(acc.get("name"))
+                    if res:
+                        self._tlog(f"[Trading] {acc.get('name')} — {res['strategy']} → "
+                                   f"{'профит' if res['success'] else 'убыток'} {res['profit']}")
+                time.sleep(2)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _tlog(self, text):
+        try:
+            self.trading_log.insert("end", text + "\n")
+            self.trading_log.see("end")
+        except Exception:
+            pass
+
+    def _stop_trading(self):
+        try:
+            self.trading.stop()
+            self._tlog("[Trading] Остановлено")
+        except Exception:
+            pass
+
+    def _open_trading_screen(self):
+        win = tk.Toplevel(self.root)
+        win.title("Экран торговли")
+        win.geometry("1000x700")
+        win.configure(bg="#0a0a10")
+        ttk.Label(win, text="Экран торговли", style="Title.TLabel").pack(anchor="w", padx=16, pady=(14, 8))
+        txt = tk.Text(win, bg="#12121a", fg="#e8e6f2", bd=0, wrap="word")
+        txt.pack(fill="both", expand=True, padx=16, pady=8)
+        accs = self.trading_accounts.list()
+        if not accs:
+            txt.insert("1.0", "Нет брокеров. Добавь брокера во вкладке «График».")
+        else:
+            lines = []
+            for a in accs:
+                lines.append(f"• {a.get('name')} — {a.get('broker_url')} | режим: {a.get('mode')} | статус: {a.get('status')}")
+            lines.append("")
+            lines.append("ИИ учится, запоминает ошибки, не повторяет.")
+            lines.append(f"Ошибок запомнено: {len(self.trading_ai.errors)}")
+            txt.insert("1.0", "\n".join(lines))
+        txt.config(state="disabled")
+
     def _refresh_accounts(self):
         try:
             for row in self.accounts_tree.get_children():
@@ -584,46 +788,34 @@ class VortexApp:
                     acc.get("mode", "demo"),
                     acc.get("withdraw_amount", 0),
                     acc.get("status", "—"),
+                    len(acc.get("errors", [])),
                 ))
         except Exception:
             pass
 
-    def _open_report(self):
-        try:
-            ReportDialog(self.root, self.analytics, self.log)
-        except Exception as e:
-            self.log(f"[Report] Ошибка: {e}")
-
     def _open_screen_full(self, index):
-        """Открывает окно сетки на весь экран с управлением."""
         win = tk.Toplevel(self.root)
         win.title(f"Экран #{index+1}")
         win.attributes("-fullscreen", True)
         win.configure(bg="#0a0a10")
-        lbl = tk.Label(win, text=f"Аккаунт #{index+1}\nУправление этим окном",
-                       bg="#0a0a10", fg="#e8e6f2",
-                       font=("Segoe UI", 20, "bold"))
-        lbl.pack(expand=True)
-        btn = tk.Button(win, text="Закрыть", command=win.destroy,
-                        bg="#8b5cf6", fg="#fff", font=("Segoe UI", 12, "bold"),
-                        relief="flat", padx=20, pady=10)
-        btn.pack(pady=20)
+        accs = self.accounts.list()
+        acc = accs[index] if index < len(accs) else None
+        title = f"@{acc.get('username','—')}" if acc else f"Окно #{index+1}"
+        ttk.Label(win, text=title, style="Title.TLabel").pack(anchor="w", padx=20, pady=(20, 6))
+        if acc:
+            info = (f"Тема: {acc.get('topic','—')}\n"
+                    f"Статус: {acc.get('status','—')}\n"
+                    f"Интервал: {acc.get('interval',3)}/день\n"
+                    f"Лучшее время: {acc.get('best_time','авто')}\n"
+                    f"Сессия: {self.session_store.duration(acc.get('username'))}\n")
+            ttk.Label(win, text=info, style="Dim.TLabel").pack(anchor="w", padx=20)
+        ttk.Label(win, text="Управление окном: можно нажимать, вводить, листать (интерфейс аккаунта).",
+                  style="Dim.TLabel").pack(anchor="w", padx=20, pady=(14, 10))
+        ttk.Button(win, text="Закрыть (Esc)", style="Accent.TButton",
+                   command=win.destroy).pack(pady=20)
         win.bind("<Escape>", lambda e: win.destroy())
 
-    # ---------- СТАРТ/ПАУЗА ----------
-    def _start_all(self):
-        if not self.automation.start():
-            messagebox.showerror(APP_NAME, "Playwright не установлен.")
-            return
-        self.controller.start_all()
-        self.scheduler.start()
-        self.log("[UI] Старт всех ботов (по очереди)")
-
-    def _pause_all(self):
-        self.controller.stop_all()
-        self.scheduler.stop()
-        self.log("[UI] Стоп всех ботов (по очереди)")
-
+    # ---------- СЛУЖЕБНЫЕ ----------
     def _on_publish_tick(self, when):
         self.log(f"[Публикация] Тик в {when.strftime('%H:%M')}")
         try:
@@ -663,10 +855,13 @@ class VortexApp:
             self.root.after(0, lambda: self.gen_log.see("end"))
 
         def run():
-            self.trend_parser.start(headless=True)
-            info = self.generator.analyze_topic(topic, progress_cb=progress,
-                                                trend_parser=self.trend_parser)
-            self.trend_parser.stop()
+            try:
+                self.trend_parser.start(headless=True)
+                info = self.generator.analyze_topic(topic, progress_cb=progress,
+                                                    trend_parser=self.trend_parser)
+                self.trend_parser.stop()
+            except Exception:
+                info = self.generator.analyze_topic(topic, progress_cb=progress)
             hashtags = self.generator.smart_hashtags(topic, info)
             plan = self.generator.build_video_plan(
                 topic, info.get("best_duration", 15) or 15, hashtags=hashtags
@@ -736,7 +931,6 @@ class VortexApp:
             pass
 
     def _autosave_loop(self):
-        """Автосохранение раз в 10 минут."""
         try:
             save_config(self.cfg)
         except Exception:
