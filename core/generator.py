@@ -7,10 +7,6 @@ class Generator:
         self.log = log_cb or (lambda m: None)
 
     def analyze_topic(self, topic, progress_cb=None, trend_parser=None):
-        """
-        Если передан trend_parser — использует реальный парсинг.
-        Иначе — демо-режим.
-        """
         if trend_parser is not None:
             try:
                 self.log(f"[Анализ] Парсинг TikTok по теме: {topic}")
@@ -21,7 +17,6 @@ class Generator:
             except Exception as e:
                 self.log(f"[Анализ] Ошибка парсера: {e}")
 
-        # демо-фолбэк
         total = 1200
         for i in range(0, total, 100):
             if progress_cb:
@@ -50,3 +45,10 @@ class Generator:
             "banner_insert_time": 5,
             "hashtags": hashtags,
         }
+
+    def smart_hashtags(self, topic, trend_data=None):
+        base = ["#fyp", "#рекомендации", f"#{topic.replace(' ', '').lower()}"]
+        if trend_data:
+            base = trend_data.get("top_hashtags") or base
+            base = base[:7]
+        return list(dict.fromkeys(base))
