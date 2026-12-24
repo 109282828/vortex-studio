@@ -1,4 +1,4 @@
-# Универсальные селекторы TikTok — несколько вариантов на каждую цель.
+# Универсальные селекторы TikTok — с фолбэками.
 
 LOGIN_BUTTONS = [
     'a[data-e2e="top-login-button"]',
@@ -88,4 +88,44 @@ POST_BUTTON_SEL = [
 PROFILE_VIDEO_SEL = [
     'div[data-e2e="user-post-item"]',
     'div[data-e2e="user-post-item-list"] > div',
+]
+
+# ===== Для TrendParser =====
+
+SEARCH_RESULT_VIDEO = [
+    'div[data-e2e="search_top-item"]',
+    'div[data-e2e="search-card-item"]',
+    'div[data-e2e="search_video-item"]',
+    'div[data-e2e="search-result-item"]',
+]
+
+CARD_LIKE = [
+    'strong[data-e2e="search-card-like-container"]',
+    'span[data-e2e="like-count"]',
+]
+
+CARD_COMMENT = [
+    'strong[data-e2e="search-card-comment-container"]',
+    'span[data-e2e="comment-count"]',
+]
+
+CARD_SHARE = [
+    'strong[data-e2e="search-card-share-container"]',
+    'span[data-e2e="share-count"]',
+]
+
+CARD_AUTHOR = [
+    'a[data-e2e="search-card-user-unique-id"]',
+    'p[data-e2e="search-card-user-unique-id"]',
+    'div[data-e2e="search-card-user-name"]',
+]
+
+CARD_DESC = [
+    'div[data-e2e="search-card-desc"]',
+    'span[data-e2e="search-card-video-desc"]',
+]
+
+CARD_LINK = [
+    'a[data-e2e="search-card-link"]',
+    'a[href*="/video/"]',
 ]
