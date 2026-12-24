@@ -3,8 +3,6 @@ import datetime
 
 
 class TradingAccountsManager:
-    """До 30 аккаунтов для вкладки «График»."""
-
     def __init__(self):
         self.cfg = load_config()
 
@@ -22,20 +20,15 @@ class TradingAccountsManager:
 
     def add(self, name, broker_url, email, password,
             withdraw_amount=0, wallet="", mode="demo"):
-        if len(self._accounts()) >= 30:
+        limit = self.cfg.get("settings", {}).get("max_trading_accounts", 30)
+        if len(self._accounts()) >= limit:
             return None
         acc = {
-            "name": name,
-            "broker_url": broker_url,
-            "email": email,
-            "password": password,
-            "withdraw_amount": withdraw_amount,
-            "wallet": wallet,
-            "mode": mode,       # demo / real
-            "status": "обучение",
+            "name": name, "broker_url": broker_url, "email": email,
+            "password": password, "withdraw_amount": withdraw_amount,
+            "wallet": wallet, "mode": mode, "status": "обучение",
             "session_started": datetime.datetime.now().isoformat(timespec="seconds"),
-            "errors": [],
-            "created": datetime.datetime.now().isoformat(timespec="seconds"),
+            "errors": [], "created": datetime.datetime.now().isoformat(timespec="seconds"),
         }
         self._accounts().append(acc)
         save_config(self.cfg)
